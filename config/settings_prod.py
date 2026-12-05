@@ -20,7 +20,7 @@ DEBUG = False
 ALLOWED_HOSTS = [
     h.strip() for h in os.getenv(
         'ALLOWED_HOSTS',
-        'localhost,127.0.0.1,.vercel.app,34-207-164-200.sslip.io'
+        'localhost,127.0.0.1,.vercel.app,18-208-184-180.sslip.io'
     ).split(',')
     if h.strip()
 ]
@@ -29,7 +29,7 @@ ALLOWED_HOSTS = [
 
 EXTRA_ALLOWED_HOSTS = [
     'main.d39hn19u7d9xkw.amplifyapp.com',
-    '34.207.164.200',
+    '18.208.184.180',
 ]
 
 for host in EXTRA_ALLOWED_HOSTS:
@@ -70,7 +70,7 @@ if APP_BASE_URL:
 # Add backend + frontend trusted origins
 
 EXTRA_TRUSTED_ORIGINS = [
-    'https://34-207-164-200.sslip.io',
+    'https://18-208-184-180.sslip.io',
     'https://main.d39hn19u7d9xkw.amplifyapp.com',
 ]
 
@@ -85,7 +85,7 @@ for origin in EXTRA_TRUSTED_ORIGINS:
 CORS_ORIGIN_ALLOW_ALL = True 
 CORS_ALLOWED_ORIGINS = [ "https://main.d39hn19u7d9xkw.amplifyapp.com", ] 
 CORS_ALLOW_CREDENTIALS = True 
-CSRF_TRUSTED_ORIGINS = [ "https://34-207-164-200.sslip.io", "https://main.d39hn19u7d9xkw.amplifyapp.com", ]
+CSRF_TRUSTED_ORIGINS = [ "https://18-208-184-180.sslip.io", "https://main.d39hn19u7d9xkw.amplifyapp.com", ]
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Database — PostgreSQL

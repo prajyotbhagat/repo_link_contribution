@@ -213,7 +213,7 @@ CORS_ALLOWED_ORIGINS = [
 CORS_ALLOW_CREDENTIALS = True
 
 CSRF_TRUSTED_ORIGINS = [
-    'https://34-207-164-200.sslip.io',
+    'https://18-208-184-180.sslip.io',
     'https://main.d39hn19u7d9xkw.amplifyapp.com',
 ]
 
