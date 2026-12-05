@@ -29,30 +29,43 @@ function clearTokens() {
   localStorage.removeItem('refresh_token');
 }
 
+let refreshPromise = null;
+
 async function refreshAccessToken() {
+  if (refreshPromise) return refreshPromise;
+
   const { refresh } = getTokens();
   if (!refresh) throw new Error('No refresh token');
 
-  const res = await fetch(`${API_BASE}/auth/token/refresh/`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh }),
-  });
-  if (!res.ok) { clearTokens(); throw new Error('Session expired'); }
-  const data = await res.json();
-  saveTokens({ access: data.access, refresh: data.refresh });
-  return data.access;
+  refreshPromise = (async () => {
+    const res = await fetch(`${API_BASE}/auth/token/refresh/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh }),
+    });
+    if (!res.ok) { clearTokens(); throw new Error('Session expired'); }
+    const data = await res.json();
+    saveTokens({ access: data.access, refresh: data.refresh });
+    return data.access;
+  })();
+
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
+  }
 }
 
 async function apiFetch(path, options = {}) {
+  const isAuthEndpoint = path.startsWith('/auth/login/') || path.startsWith('/auth/register/');
   const { access } = getTokens();
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  if (access) headers['Authorization'] = `Bearer ${access}`;
+  if (access && !isAuthEndpoint) headers['Authorization'] = `Bearer ${access}`;
 
   let res = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
-  // If 401, try refreshing once
-  if (res.status === 401) {
+  // If 401 on a non-login endpoint, try refreshing once (deduplicated across concurrent requests)
+  if (res.status === 401 && !isAuthEndpoint) {
     try {
       const newAccess = await refreshAccessToken();
       headers['Authorization'] = `Bearer ${newAccess}`;

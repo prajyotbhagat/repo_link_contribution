@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { fetchRepos, starRepo, unstarRepo } from '../api';
 import AuthPanel from '../components/AuthPanel';
@@ -38,13 +38,13 @@ const SORT_OPTIONS = [
   { value: 'doc_score', label: 'Sort: Documentation' },
 ];
 
-function RepoCard({ repo, onStar, user }) {
+function RepoCard({ repo, isAuthenticated, onStar }) {
   const navigate = useNavigate();
   const score = (repo.final_score || 0).toFixed(1);
   const scoreColor = getScoreColor(repo.final_score);
   const issueCount = repo.recent_issues_count || 0;
   const badgeCls = issueCount === 0 ? 'zero' : '';
-  const starred = !!repo.is_starred;
+  const starred = isAuthenticated && !!repo.is_starred;
   const topics = (repo.topics || []).slice(0, 3);
 
   return (
@@ -118,21 +118,58 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [authMsg, setAuthMsg] = useState({ text: '', type: '' });
 
-  const load = async (q = query, lang = language, sk = sortKey, newMode) => {
-    setLoading(true);
+  const prevUserIdRef = useRef(undefined);
+  const filtersRef = useRef({ query: '', language: '', sortKey: 'final_score', mode: 'Top Repos' });
+
+  const load = useCallback(async (q = '', lang = '', sk = 'final_score', newMode, { silent = false } = {}) => {
+    filtersRef.current = { query: q, language: lang, sortKey: sk, mode: newMode };
+    if (!silent) setLoading(true);
     try {
       const data = await fetchRepos(q, lang);
       const sorted = [...data].sort((a, b) => (b[sk] || 0) - (a[sk] || 0));
       setRepos(sorted);
       setMode(newMode || (q ? `AI: "${q}"` : lang ? `Language: ${lang}` : 'Top Repos'));
     } catch (e) { console.error(e); }
-    finally { setLoading(false); }
-  };
+    finally { if (!silent) setLoading(false); }
+  }, []);
 
-  useEffect(() => { load('', '', 'final_score', 'Top Repos'); }, []);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const data = await fetchRepos('', '');
+        if (!active) return;
+        const sorted = [...data].sort((a, b) => (b.final_score || 0) - (a.final_score || 0));
+        setRepos(sorted);
+        setMode('Top Repos');
+      } catch (e) {
+        console.error(e);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (user === undefined) return;
+    const nextUserId = user?.id ?? null;
+    if (prevUserIdRef.current === undefined) {
+      prevUserIdRef.current = nextUserId;
+      return;
+    }
+    if (prevUserIdRef.current === nextUserId) return;
+    prevUserIdRef.current = nextUserId;
+
+    if (nextUserId === null) return;
+
+    const { query: q, language: lang, sortKey: sk, mode: m } = filtersRef.current;
+    load(q, lang, sk, m, { silent: true });
+  }, [user, load]);
 
   const handleSortChange = (sk) => {
     setSortKey(sk);
+    filtersRef.current.sortKey = sk;
     const sorted = [...repos].sort((a, b) => (b[sk] || 0) - (a[sk] || 0));
     setRepos(sorted);
   };
@@ -231,7 +268,7 @@ export default function Dashboard() {
         ) : (
           <div className="grid">
             {repos.map(repo => (
-              <RepoCard key={repo.id} repo={repo} user={user} onStar={handleStar} />
+              <RepoCard key={repo.id} repo={repo} isAuthenticated={!!user} onStar={handleStar} />
             ))}
           </div>
         )}

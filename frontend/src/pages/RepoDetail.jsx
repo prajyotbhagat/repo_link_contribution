@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo } from '../api';
 import { useAuth } from '../contexts/AuthContext';
@@ -23,6 +23,7 @@ export default function RepoDetail() {
   const [loading, setLoading] = useState(true);
   const [authMsg, setAuthMsg] = useState({ text: '', type: '' });
   const [chatIssue, setChatIssue] = useState(null);
+  const prevUserIdRef = useRef(undefined);
 
   useEffect(() => {
     Promise.all([fetchRepo(id), fetchRecentIssues(id)])
@@ -30,6 +31,21 @@ export default function RepoDetail() {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [id]);
+
+  useEffect(() => {
+    if (user === undefined) return;
+    const nextUserId = user?.id ?? null;
+    if (prevUserIdRef.current === undefined) {
+      prevUserIdRef.current = nextUserId;
+      return;
+    }
+    if (prevUserIdRef.current === nextUserId) return;
+    prevUserIdRef.current = nextUserId;
+
+    if (nextUserId === null) return;
+
+    fetchRepo(id).then(setRepo).catch(console.error);
+  }, [user, id]);
 
   const toggleStar = async () => {
     if (!user) { setAuthMsg({ text: 'Please login first to star this repository.', type: 'error' }); return; }
@@ -85,8 +101,8 @@ export default function RepoDetail() {
             </div>
             <p className="repo-description">{repo.description || 'No description available.'}</p>
             <div className="hero-actions">
-              <button className={`detail-star-btn ${repo.is_starred ? 'active' : ''}`} onClick={toggleStar}>
-                {repo.is_starred ? '★ Watching for issue emails' : '☆ Star for issue emails'}
+              <button className={`detail-star-btn ${user && repo.is_starred ? 'active' : ''}`} onClick={toggleStar}>
+                {user && repo.is_starred ? '★ Watching for issue emails' : '☆ Star for issue emails'}
               </button>
               <a className="btn btn-sm btn-outline" href={repo.repo_url} target="_blank" rel="noopener noreferrer"
                 style={{ textDecoration: 'none', whiteSpace: 'nowrap', marginLeft: '0.5rem' }}>Open on GitHub</a>
