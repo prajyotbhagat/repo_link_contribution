@@ -46,10 +46,27 @@ export default function RepoDetail() {
 
 
 
-  if (loading) return <main className="page"><div className="loader"><div className="spinner" /><p>Loading…</p></div></main>;
+  if (loading) return (
+    <div className="page-shell">
+      <div className="hero-backdrop" aria-hidden="true" />
+      <main className="page"><div className="loader"><div className="spinner" /><p>Loading…</p></div></main>
+    </div>
+  );
 
   return (
-    <>
+    <div className="page-shell">
+      <div className="hero-backdrop" aria-hidden="true" />
+      <nav className="top-nav">
+        <div className="top-nav-inner">
+          <a className="nav-brand" href="#/" onClick={e => { e.preventDefault(); navigate('/'); }}>
+            <span className="nav-brand-dot" />
+            <span>RepoRadar</span>
+          </a>
+          <div className="top-nav-actions">
+            <button className="nav-pill-btn" onClick={() => navigate('/')}>← Back to search</button>
+          </div>
+        </div>
+      </nav>
       <main className="page">
         <a className="back-link" onClick={() => navigate('/')} style={{ cursor: 'pointer' }}>← Back to search</a>
         <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
@@ -121,8 +138,7 @@ export default function RepoDetail() {
           )}
         </section>
       </main>
-
       {chatIssue && <ChatDrawer issue={chatIssue} onClose={() => setChatIssue(null)} />}
-    </>
+    </div>
   );
 }

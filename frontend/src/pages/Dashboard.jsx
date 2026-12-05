@@ -130,44 +130,70 @@ export default function Dashboard() {
     } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); }
   };
 
+  const resetFilters = () => {
+    setQuery('');
+    setLanguage('');
+    setSortKey('final_score');
+    load('', '', 'final_score', 'Top Repos');
+  };
+
   return (
-    <>
-      <header>
-        <div className="logo">🔭 RepoRadar</div>
-        <p className="tagline">AI-powered open source discovery — find repositories that actually matter to you</p>
-        <div className="search-container">
-          <div className="search-row">
-            <input
-              className="search-input"
-              placeholder="Search with AI... e.g. 'beginner friendly Python web framework'"
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && load()}
-            />
-            <button className="btn" onClick={() => load()}>Search</button>
-          </div>
-          <div className="filter-row">
-            <select value={language} onChange={e => { setLanguage(e.target.value); load(query, e.target.value, sortKey); }}>
-              <option value="">All Languages</option>
-              {['Python', 'JavaScript', 'TypeScript', 'Go', 'Rust', 'Java', 'C++', 'C', 'Ruby', 'PHP', 'Markdown', 'Shell'].map(l => (
-                <option key={l} value={l}>{l}</option>
-              ))}
-            </select>
-            <select value={sortKey} onChange={e => handleSortChange(e.target.value)}>
-              <option value="final_score">Sort: AI Score</option>
-              <option value="stars">Sort: Stars</option>
-              <option value="activity_score">Sort: Activity</option>
-              <option value="beginner_score">Sort: Beginner Friendly</option>
-              <option value="doc_score">Sort: Documentation</option>
-            </select>
-            <button className="btn btn-sm btn-outline" onClick={() => { setQuery(''); setLanguage(''); setSortKey('final_score'); load('', '', 'final_score', 'Top Repos'); }}>Top Repos</button>
-            <button className="btn btn-sm btn-outline" onClick={() => { setQuery(''); setLanguage(''); setSortKey('final_score'); load('', '', 'final_score', 'Top Repos'); }}>Clear</button>
+    <div className="page-shell">
+      <div className="hero-backdrop" aria-hidden="true" />
+
+      <nav className="top-nav">
+        <div className="top-nav-inner">
+          <a className="nav-brand" href="#/" onClick={e => { e.preventDefault(); resetFilters(); }}>
+            <span className="nav-brand-dot" />
+            <span>RepoRadar</span>
+          </a>
+          <div className="top-nav-actions">
+            <button className="nav-pill-btn" onClick={resetFilters}>Top Repos</button>
+            <button className="nav-cta-btn" onClick={() => document.getElementById('repos-section')?.scrollIntoView({ behavior: 'smooth' })}>
+              Explore Repos
+            </button>
           </div>
         </div>
-        <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
+      </nav>
+
+      <header className="hero-header">
+        <div className="hero-inner">
+          <h1 className="hero-title">Discover Open Source, Fast</h1>
+          <p className="tagline">AI-powered open source discovery — find repositories that actually matter to you</p>
+          <div className="search-container">
+            <div className="search-row">
+              <input
+                className="search-input"
+                placeholder="Search with AI... e.g. 'beginner friendly Python web framework'"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => e.key === 'Enter' && load()}
+              />
+              <button className="btn" onClick={() => load()}>Search</button>
+            </div>
+            <div className="filter-row">
+              <select value={language} onChange={e => { setLanguage(e.target.value); load(query, e.target.value, sortKey); }}>
+                <option value="">All Languages</option>
+                {['Python', 'JavaScript', 'TypeScript', 'Go', 'Rust', 'Java', 'C++', 'C', 'Ruby', 'PHP', 'Markdown', 'Shell'].map(l => (
+                  <option key={l} value={l}>{l}</option>
+                ))}
+              </select>
+              <select value={sortKey} onChange={e => handleSortChange(e.target.value)}>
+                <option value="final_score">Sort: AI Score</option>
+                <option value="stars">Sort: Stars</option>
+                <option value="activity_score">Sort: Activity</option>
+                <option value="beginner_score">Sort: Beginner Friendly</option>
+                <option value="doc_score">Sort: Documentation</option>
+              </select>
+              <button className="btn btn-sm btn-outline" onClick={resetFilters}>Top Repos</button>
+              <button className="btn btn-sm btn-outline" onClick={resetFilters}>Clear</button>
+            </div>
+          </div>
+          <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
+        </div>
       </header>
 
-      <main>
+      <main id="repos-section">
         {!loading && repos.length > 0 && (
           <div className="stats-bar">
             <div className="stat-pill">Showing <span>{repos.length}</span> repositories</div>
@@ -194,6 +220,6 @@ export default function Dashboard() {
           </div>
         )}
       </main>
-    </>
+    </div>
   );
 }
