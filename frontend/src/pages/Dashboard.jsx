@@ -143,16 +143,14 @@ export default function Dashboard() {
 
       <nav className="top-nav">
         <div className="top-nav-inner">
-          <a className="nav-brand" href="#/" onClick={e => { e.preventDefault(); resetFilters(); }}>
-            <span className="nav-brand-dot" />
-            <span>RepoRadar</span>
-          </a>
-          <div className="top-nav-actions">
+          <div className="top-nav-left">
+            <a className="nav-brand" href="#/" onClick={e => { e.preventDefault(); resetFilters(); }}>
+              <span className="nav-brand-dot" />
+              <span>RepoRadar</span>
+            </a>
             <button className="nav-pill-btn" onClick={resetFilters}>Top Repos</button>
-            <button className="nav-cta-btn" onClick={() => document.getElementById('repos-section')?.scrollIntoView({ behavior: 'smooth' })}>
-              Explore Repos
-            </button>
           </div>
+          <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
         </div>
       </nav>
 
@@ -189,7 +187,6 @@ export default function Dashboard() {
               <button className="btn btn-sm btn-outline" onClick={resetFilters}>Clear</button>
             </div>
           </div>
-          <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
         </div>
       </header>
 

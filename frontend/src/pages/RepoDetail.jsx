@@ -58,18 +58,17 @@ export default function RepoDetail() {
       <div className="hero-backdrop" aria-hidden="true" />
       <nav className="top-nav">
         <div className="top-nav-inner">
-          <a className="nav-brand" href="#/" onClick={e => { e.preventDefault(); navigate('/'); }}>
-            <span className="nav-brand-dot" />
-            <span>RepoRadar</span>
-          </a>
-          <div className="top-nav-actions">
+          <div className="top-nav-left">
+            <a className="nav-brand" href="#/" onClick={e => { e.preventDefault(); navigate('/'); }}>
+              <span className="nav-brand-dot" />
+              <span>RepoRadar</span>
+            </a>
             <button className="nav-pill-btn" onClick={() => navigate('/')}>← Back to search</button>
           </div>
+          <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
         </div>
       </nav>
       <main className="page">
-        <a className="back-link" onClick={() => navigate('/')} style={{ cursor: 'pointer' }}>← Back to search</a>
-        <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
 
         {repo && (
           <section className="hero">

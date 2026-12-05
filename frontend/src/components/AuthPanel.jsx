@@ -18,10 +18,10 @@ export default function AuthPanel({ authMsg, setAuthMsg }) {
   };
 
   return (
-    <div className={`auth-panel ${user ? 'logged-in' : ''}`}>
+    <div className={`auth-panel auth-panel-top ${user ? 'logged-in' : ''}`}>
       {!user ? (
         <div className="auth-guest">
-          <div className="auth-status">Signed in as <strong>guest</strong>. Login to star repositories and receive issue emails.</div>
+          <div className="auth-status"><strong>Guest</strong> · Login to star &amp; get alerts</div>
           <input className="auth-input" type="email" placeholder="Email address" value={email} onChange={e => setEmail(e.target.value)} />
           <input className="auth-input" type="password" placeholder="Password" value={password} onChange={e => setPassword(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && handle(login, 'Login')} />
@@ -29,12 +29,12 @@ export default function AuthPanel({ authMsg, setAuthMsg }) {
           <button className="btn btn-sm btn-outline" onClick={() => handle(register, 'Register')}>Register</button>
         </div>
       ) : (
-        <div className="auth-user" style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="auth-user">
           <div className="profile-chip">
             <span className="profile-icon">◉</span>
             <div className="profile-copy">
               <span className="profile-email">{user.email}</span>
-              <span className="profile-note">Email notifications are active for starred repositories</span>
+              <span className="profile-note">Issue email alerts active</span>
             </div>
           </div>
           <button className="btn btn-sm btn-outline" onClick={async () => { await logout(); setAuthMsg({ text: 'Logged out.', type: 'success' }); }}>Logout</button>
