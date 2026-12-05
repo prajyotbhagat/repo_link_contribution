@@ -1,5 +1,3 @@
-version: "3.9"
-
 # ─── Shared config for all Django-based containers ───────────────────────────
 x-django: &django
   build: .

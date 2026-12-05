@@ -42,9 +42,25 @@ jobs:
             # worker containers from continuing to consume tasks.
             docker compose up -d --force-recreate --remove-orphans web worker beat caddy
 
+            # A newly created worker needs a short time to connect to Redis and
+            # register its control queue. Wait for it instead of failing on the
+            # first ping attempt.
+            worker_ready=false
+            for attempt in $(seq 1 12); do
+              if docker compose exec -T worker celery -A config inspect ping --timeout=5; then
+                worker_ready=true
+                break
+              fi
+              echo "Waiting for Celery worker ($attempt/12)..."
+              sleep 5
+            done
+
+            if [ "$worker_ready" != true ]; then
+              echo "Celery worker did not become ready. Recent worker logs:"
+              docker compose logs --tail=100 worker
+              exit 1
+            fi
+
             # Each backend deploy should refresh repository data. This only queues
             # the task; the worker above performs it asynchronously.
             docker compose exec -T web python manage.py shell -c "from apps.crawler.tasks import run_all_categories_task; run_all_categories_task.delay(per_category=50)"
-
-            # Fail the deployment if the new worker cannot answer through Redis.
-            docker compose exec -T worker celery -A config inspect ping
