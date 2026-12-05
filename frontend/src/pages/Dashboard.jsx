@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { fetchRepos, starRepo, unstarRepo } from '../api';
 import AuthPanel from '../components/AuthPanel';
+import GlassSelect from '../components/GlassSelect';
 import { useAuth } from '../contexts/AuthContext';
 
 function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n ?? 0); }
@@ -20,6 +21,22 @@ const SORT_LABELS = {
   beginner_score: 'Beginner Friendly',
   doc_score: 'Documentation',
 };
+
+const LANGUAGE_OPTIONS = [
+  { value: '', label: 'All Languages' },
+  ...['Python', 'JavaScript', 'TypeScript', 'Go', 'Rust', 'Java', 'C++', 'C', 'Ruby', 'PHP', 'Markdown', 'Shell'].map((l) => ({
+    value: l,
+    label: l,
+  })),
+];
+
+const SORT_OPTIONS = [
+  { value: 'final_score', label: 'Sort: AI Score' },
+  { value: 'stars', label: 'Sort: Stars' },
+  { value: 'activity_score', label: 'Sort: Activity' },
+  { value: 'beginner_score', label: 'Sort: Beginner Friendly' },
+  { value: 'doc_score', label: 'Sort: Documentation' },
+];
 
 function RepoCard({ repo, onStar, user }) {
   const navigate = useNavigate();
@@ -170,19 +187,21 @@ export default function Dashboard() {
               <button className="btn" onClick={() => load()}>Search</button>
             </div>
             <div className="filter-row">
-              <select value={language} onChange={e => { setLanguage(e.target.value); load(query, e.target.value, sortKey); }}>
-                <option value="">All Languages</option>
-                {['Python', 'JavaScript', 'TypeScript', 'Go', 'Rust', 'Java', 'C++', 'C', 'Ruby', 'PHP', 'Markdown', 'Shell'].map(l => (
-                  <option key={l} value={l}>{l}</option>
-                ))}
-              </select>
-              <select value={sortKey} onChange={e => handleSortChange(e.target.value)}>
-                <option value="final_score">Sort: AI Score</option>
-                <option value="stars">Sort: Stars</option>
-                <option value="activity_score">Sort: Activity</option>
-                <option value="beginner_score">Sort: Beginner Friendly</option>
-                <option value="doc_score">Sort: Documentation</option>
-              </select>
+              <GlassSelect
+                value={language}
+                options={LANGUAGE_OPTIONS}
+                ariaLabel="Filter by language"
+                onChange={(val) => {
+                  setLanguage(val);
+                  load(query, val, sortKey);
+                }}
+              />
+              <GlassSelect
+                value={sortKey}
+                options={SORT_OPTIONS}
+                ariaLabel="Sort repositories"
+                onChange={handleSortChange}
+              />
               <button className="btn btn-sm btn-outline" onClick={resetFilters}>Top Repos</button>
               <button className="btn btn-sm btn-outline" onClick={resetFilters}>Clear</button>
             </div>
