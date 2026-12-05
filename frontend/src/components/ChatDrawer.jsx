@@ -6,14 +6,14 @@ import { useAuth } from '../contexts/AuthContext';
 
 const mdComponents = {
   p: ({ children }) => <p style={{ marginBottom: '0.6rem', lineHeight: 1.65 }}>{children}</p>,
-  strong: ({ children }) => <strong style={{ color: '#e2e8f0', fontWeight: 700 }}>{children}</strong>,
-  em: ({ children }) => <em style={{ color: '#c4b5fd' }}>{children}</em>,
+  strong: ({ children }) => <strong style={{ color: 'var(--text)', fontWeight: 700 }}>{children}</strong>,
+  em: ({ children }) => <em style={{ color: 'var(--uv-bright)' }}>{children}</em>,
   code: ({ inline, children }) =>
     inline ? (
       <code style={{
-        background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(99,102,241,0.3)',
+        background: 'var(--uv-soft)', border: '1px solid var(--uv-border)',
         borderRadius: '4px', padding: '0.1rem 0.35rem', fontFamily: 'monospace',
-        fontSize: '0.85em', color: '#a5b4fc',
+        fontSize: '0.85em', color: 'var(--uv-bright)',
       }}>{children}</code>
     ) : (
       <pre style={{
@@ -21,24 +21,24 @@ const mdComponents = {
         borderRadius: '8px', padding: '0.85rem 1rem', overflowX: 'auto',
         marginBottom: '0.6rem',
       }}>
-        <code style={{ fontFamily: 'monospace', fontSize: '0.82rem', color: '#cbd5e1' }}>{children}</code>
+        <code style={{ fontFamily: 'monospace', fontSize: '0.82rem', color: 'var(--pearl-secondary)' }}>{children}</code>
       </pre>
     ),
   ol: ({ children }) => <ol style={{ paddingLeft: '1.4rem', marginBottom: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>{children}</ol>,
   ul: ({ children }) => <ul style={{ paddingLeft: '1.4rem', marginBottom: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>{children}</ul>,
   li: ({ children }) => <li style={{ lineHeight: 1.6 }}>{children}</li>,
-  h1: ({ children }) => <h3 style={{ color: '#e2e8f0', fontWeight: 700, marginBottom: '0.4rem', fontSize: '1rem' }}>{children}</h3>,
-  h2: ({ children }) => <h4 style={{ color: '#e2e8f0', fontWeight: 700, marginBottom: '0.4rem', fontSize: '0.95rem' }}>{children}</h4>,
-  h3: ({ children }) => <h5 style={{ color: '#e2e8f0', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.9rem' }}>{children}</h5>,
+  h1: ({ children }) => <h3 style={{ color: 'var(--text)', fontWeight: 700, marginBottom: '0.4rem', fontSize: '1rem' }}>{children}</h3>,
+  h2: ({ children }) => <h4 style={{ color: 'var(--text)', fontWeight: 700, marginBottom: '0.4rem', fontSize: '0.95rem' }}>{children}</h4>,
+  h3: ({ children }) => <h5 style={{ color: 'var(--text)', fontWeight: 600, marginBottom: '0.3rem', fontSize: '0.9rem' }}>{children}</h5>,
   blockquote: ({ children }) => (
     <blockquote style={{
-      borderLeft: '3px solid rgba(99,102,241,0.6)', paddingLeft: '0.75rem',
-      color: '#94a3b8', fontStyle: 'italic', marginBottom: '0.6rem',
+      borderLeft: '3px solid var(--accent)', paddingLeft: '0.75rem',
+      color: 'var(--muted)', fontStyle: 'italic', marginBottom: '0.6rem',
     }}>{children}</blockquote>
   ),
   a: ({ href, children }) => (
     <a href={href} target="_blank" rel="noopener noreferrer"
-      style={{ color: '#a5b4fc', textDecoration: 'underline' }}>{children}</a>
+      style={{ color: 'var(--uv-bright)', textDecoration: 'underline' }}>{children}</a>
   ),
   hr: () => <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '0.75rem 0' }} />,
 };

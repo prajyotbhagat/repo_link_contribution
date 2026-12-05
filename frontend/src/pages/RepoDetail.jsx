@@ -46,7 +46,7 @@ export default function RepoDetail() {
 
 
 
-  if (loading) return <main className="page"><div className="loader"><div className="loader-spinner" /><p>Loading…</p></div></main>;
+  if (loading) return <main className="page"><div className="loader"><div className="spinner" /><p>Loading…</p></div></main>;
 
   return (
     <>
