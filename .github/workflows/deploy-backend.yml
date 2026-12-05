@@ -29,8 +29,22 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
             
-            # Rebuild and restart the Docker containers in detached mode
-            docker compose up -d --build
-            
-            # Run database migrations on the 'web' service
-            docker compose exec -T web python manage.py migrate
+            # Keep infrastructure available while the application images are rebuilt.
+            docker compose up -d db redis
+            docker compose build web worker beat
+
+            # Apply migrations with the newly built image before starting the
+            # application processes that depend on the updated schema.
+            docker compose run --rm --no-deps web python manage.py migrate --noinput
+
+            # Force-recreate app processes so web, worker, and beat all run the
+            # exact image built from this revision. --remove-orphans prevents old
+            # worker containers from continuing to consume tasks.
+            docker compose up -d --force-recreate --remove-orphans web worker beat caddy
+
+            # Each backend deploy should refresh repository data. This only queues
+            # the task; the worker above performs it asynchronously.
+            docker compose exec -T web python manage.py shell -c "from apps.crawler.tasks import run_all_categories_task; run_all_categories_task.delay(per_category=50)"
+
+            # Fail the deployment if the new worker cannot answer through Redis.
+            docker compose exec -T worker celery -A config inspect ping

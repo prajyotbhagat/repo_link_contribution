@@ -52,7 +52,10 @@ services:
   # ─── Celery Beat (schedules the daily crawler) ────────────────────────────────
   beat:
     <<: *django
-    command: celery -A config beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    # Use Celery's built-in scheduler so CELERY_BEAT_SCHEDULE in Django settings
+    # is loaded. DatabaseScheduler only executes PeriodicTask rows stored in the
+    # database, and this project defines its schedule in settings.
+    command: celery -A config beat --loglevel=info
 
   # ─── Caddy reverse proxy (HTTPS via ZeroSSL) ─────────────────────────────────
   caddy:
