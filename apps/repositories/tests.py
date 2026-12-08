@@ -3,6 +3,7 @@ from django.core import mail
 from django.test import TestCase, override_settings
 from django.core.cache import cache
 from rest_framework_simplejwt.tokens import RefreshToken
+from pathlib import Path
 
 from .limits import consume_daily_ai_request
 
@@ -123,6 +124,21 @@ class NotificationTests(TestCase):
         sent_count_again = send_issue_notifications(self.issue)
         self.assertEqual(sent_count_again, 0)
         self.assertEqual(IssueNotification.objects.count(), 1)
+
+    def test_notification_html_matches_pre_redesign_snapshot(self):
+        self.issue.github_issue_number = 42
+        self.issue.title = 'Fix parser edge case'
+        self.issue.issue_url = 'https://github.com/octocat/demo/issues/42'
+        self.issue.ai_summary = 'The parser fails for empty input. Validate the input before parsing.'
+        self.issue.ai_learning_guide = '## Start here\n\nAdd a guard clause.\n\n```python\nif not value:\n    return None\n```'
+        self.issue.body = 'Steps to reproduce:\n\n1. Pass an empty value.'
+        self.issue.save()
+        send_issue_notifications(self.issue)
+        html = mail.outbox[0].alternatives[0][0]
+        # The checked-in fixture necessarily has a terminal newline; send_mail's
+        # rendered HTML does not. Strip only that file-termination newline.
+        snapshot = (Path(__file__).parent / 'tests' / 'snapshots' / 'issue_notification.html').read_text().rstrip('\n')
+        self.assertEqual(html, snapshot)
 
 
 @override_settings(

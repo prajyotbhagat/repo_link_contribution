@@ -23,7 +23,7 @@ class IssueSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'github_issue_number', 'title', 'issue_url',
             'state', 'labels', 'created_at', 'days_ago',
-            'is_good_first_issue', 'ai_summary', 'ai_learning_guide', 'difficulty_score', 'difficulty', 'est_hours', 'comment_count',
+            'is_good_first_issue', 'ai_summary', 'ai_learning_guide', 'guide_structured', 'difficulty_score', 'difficulty', 'est_hours', 'comment_count',
             'difficulty_label', 'is_saved',
             'repository_name',
         ]

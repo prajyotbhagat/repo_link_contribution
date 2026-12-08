@@ -80,14 +80,7 @@ def generate_learning_guide(title: str, body: str, state: str = "open", merged_c
                 f"You are a helpful senior developer mentoring a junior developer. "
                 f"The following GitHub issue was just posted. "
                 f"Create a step-by-step tutorial explaining how they could potentially solve this issue. "
-                "Return ONLY valid JSON (no markdown fences) using this schema: "
-                '{"title":"","hook":"","difficulty":1,"est_hours":2,"read_minutes":8,'
-                '"you_will_learn":[""],"prerequisites":"","bug_in_plain_english":"",'
-                '"concepts":[{"name":"","explanation":"","analogy":""}],'
-                '"where_to_look":[{"search_hint":"","why":""}],'
-                '"steps":[{"title":"","what_to_do":"","why_it_works":"","hint_1":"","hint_2":"","code":"","language":"python"}],'
-                '"solution_outline":"","verify_your_fix":[""],"common_pitfalls":[""],"pr_checklist":[""]}. '
-                "Use at most three concepts and keep every field grounded in the issue; use empty arrays or strings when unknown.\n\n"
+                f"Include code examples and explain the real-world concepts behind it.\n\n"
                 f"Title: {title}\nBody:\n{body[:3000]}"
             )
         else:
@@ -116,3 +109,33 @@ def generate_learning_guide(title: str, body: str, state: str = "open", merged_c
     except Exception:
         logger.exception("Learning-guide generation failed")
         return "Failed to generate learning guide."
+
+
+def generate_structured_learning_guide(title: str, body: str, difficulty: int = 2, est_hours: int = 2) -> dict | None:
+    """Generate the web-only structured guide; legacy Markdown remains unchanged."""
+    if not body or len(body.strip()) < 50 or not os.environ.get("GROQ_API_KEY"):
+        return None
+    key = _cache_key("structured-guide", settings.GROQ_MODEL, title, body, difficulty, est_hours)
+    cached = cache.get(key)
+    if cached:
+        return cached
+    schema = '{"title":"","hook":"","difficulty":1,"est_hours":2,"read_minutes":8,"you_will_learn":[""],"prerequisites":"","bug_in_plain_english":"","concepts":[{"name":"","explanation":"","analogy":""}],"where_to_look":[{"search_hint":"","why":""}],"steps":[{"title":"","what_to_do":"","why_it_works":"","hint_1":"","hint_2":"","code":"","language":"python"}],"solution_outline":"","verify_your_fix":[""],"common_pitfalls":[""],"pr_checklist":[""]}'
+    prompt = (
+        "Create a concise learning guide for this GitHub issue. Return ONLY valid JSON, with no Markdown fences, using this exact schema: "
+        f"{schema}. Use at most three concepts. Ground every item in the issue; use empty arrays or strings when unknown. "
+        f"Difficulty is {difficulty}/5 and estimated effort is {est_hours} hours.\n\nTitle: {title}\nBody:\n{body[:3000]}"
+    )
+    try:
+        from groq import Groq
+        import json
+        response = Groq(api_key=os.environ["GROQ_API_KEY"]).chat.completions.create(
+            messages=[{"role": "user", "content": prompt}], model=settings.GROQ_MODEL,
+        )
+        result = json.loads(response.choices[0].message.content.strip())
+        if not isinstance(result, dict):
+            return None
+        cache.set(key, result, settings.AI_CACHE_TIMEOUT)
+        return result
+    except Exception:
+        logger.exception("Structured learning-guide generation failed")
+        return None

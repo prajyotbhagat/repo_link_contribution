@@ -51,6 +51,9 @@ class Issue(models.Model):
     is_good_first_issue = models.BooleanField(default=False)
     ai_summary = models.TextField(blank=True, null=True)
     ai_learning_guide = models.TextField(blank=True, null=True)
+    # Web-only structured companion to the legacy Markdown guide. Email uses
+    # ai_learning_guide exclusively and must never read this field.
+    guide_structured = models.JSONField(null=True, blank=True)
     embedding = models.JSONField(null=True, blank=True)
 
     class Meta:
