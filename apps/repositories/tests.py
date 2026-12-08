@@ -3,11 +3,11 @@ from django.core import mail
 from django.test import TestCase, override_settings
 from django.core.cache import cache
 from rest_framework_simplejwt.tokens import RefreshToken
-from unittest.mock import patch
 
 from .limits import consume_daily_ai_request
 
-from apps.repositories.models import Issue, IssueNotification, Repository, RepositoryWatch, Contribution, GuideFeedback, RepositoryClaim
+from apps.repositories.models import Issue, IssueNotification, Repository, RepositoryWatch, Contribution, GuideFeedback, RepositoryClaim, UserProfile
+from apps.repositories.matching import calculate_difficulty
 from apps.repositories.notifications import send_issue_notifications
 
 
@@ -146,8 +146,7 @@ class ContributionFeatureTests(TestCase):
         self.issue = Issue.objects.create(repository=self.repo, github_issue_number=8, title='Add tests', body='Python testing work', issue_url='https://github.com/octocat/demo/issues/8', difficulty_score=30)
         self.auth = {'HTTP_AUTHORIZATION': f'Bearer {RefreshToken.for_user(self.user).access_token}'}
 
-    @patch('apps.repositories.views.embed_text', return_value=None)
-    def test_profile_contribution_and_feedback(self, _embed_text):
+    def test_profile_contribution_and_feedback(self):
         profile = self.client.patch('/api/profile/', data='{"skills":["Python","testing"]}', content_type='application/json', **self.auth)
         self.assertEqual(profile.status_code, 200)
         created = self.client.post('/api/contributions/', data=f'{{"issue_id":{self.issue.id},"status":"in_progress"}}', content_type='application/json', **self.auth)
@@ -165,3 +164,20 @@ class ContributionFeatureTests(TestCase):
         allowed = self.client.patch(f'/api/maintainer/issues/{self.issue.id}/guide/', data='{"guide":"Edited"}', content_type='application/json', **self.auth)
         self.assertEqual(allowed.status_code, 200)
         self.issue.refresh_from_db(); self.assertEqual(self.issue.ai_learning_guide, 'Edited')
+
+
+class MatchingHeuristicTests(TestCase):
+    def test_good_first_issue_is_easier_than_complex_repro(self):
+        repo = Repository.objects.create(github_id=909, name='r', owner='o', full_name='o/r', repo_url='https://github.com/o/r', maintenance_score=90, language='Python', topics=['pandas'])
+        easy = Issue.objects.create(repository=repo, github_issue_number=1, title='Docs typo', body='Small update', issue_url='https://github.com/o/r/issues/1', is_good_first_issue=True)
+        hard = Issue.objects.create(repository=repo, github_issue_number=2, title='Refactor parser', body='Steps to reproduce\nStack trace\nMultiple files across the codebase', issue_url='https://github.com/o/r/issues/2', comment_count=12)
+        self.assertLess(calculate_difficulty(easy)[0], calculate_difficulty(hard)[0])
+
+    def test_matches_returns_weighted_issue_results(self):
+        repo = Repository.objects.create(github_id=910, name='r2', owner='o', full_name='o/r2', repo_url='https://github.com/o/r2', maintenance_score=90, language='Python', topics=['testing'])
+        issue = Issue.objects.create(repository=repo, github_issue_number=3, title='Python test', body='Add tests', issue_url='https://github.com/o/r2/issues/3', difficulty=1, est_hours=2, is_good_first_issue=True)
+        user = User.objects.create_user(username='match@example.com', email='match@example.com', password='secret123')
+        UserProfile.objects.create(user=user, skills=['Python'], level=1, hours_per_week=3)
+        response = self.client.get('/api/matches/', HTTP_AUTHORIZATION=f'Bearer {RefreshToken.for_user(user).access_token}')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(any(row['issue']['id'] == issue.id for row in response.json()['results']))

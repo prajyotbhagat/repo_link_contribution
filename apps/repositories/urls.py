@@ -4,7 +4,7 @@ from .views import (
     AuthStatusView, LoginView, LogoutView, RegisterView, RepositoryViewSet, 
     ChatStartView, ChatMessageView, ProfileView, IssueMatchesView, ContributionsView,
     GuideFeedbackView, MaintainerClaimView, MaintainerDashboardView, MaintainerStatsView,
-    MaintainerGuideView,
+    MaintainerGuideView, SavedIssuesView, IssueFeedbackKindView,
 )
 
 router = DefaultRouter()
@@ -20,6 +20,10 @@ urlpatterns = [
     path('chat/<uuid:session_id>/message/', ChatMessageView.as_view(), name='chat-message'),
     path('profile/', ProfileView.as_view(), name='profile'),
     path('matches/issues/', IssueMatchesView.as_view(), name='issue-matches'),
+    path('matches/', IssueMatchesView.as_view(), name='matches'),
+    path('saved-issues/', SavedIssuesView.as_view(), name='saved-issues'),
+    path('saved-issues/<int:saved_id>/', SavedIssuesView.as_view(), name='saved-issue-detail'),
+    path('issues/<int:issue_id>/feedback-kind/', IssueFeedbackKindView.as_view(), name='issue-feedback-kind'),
     path('contributions/', ContributionsView.as_view(), name='contributions'),
     path('contributions/<int:contribution_id>/', ContributionsView.as_view(), name='contribution-detail'),
     path('issues/<int:issue_id>/feedback/', GuideFeedbackView.as_view(), name='guide-feedback'),

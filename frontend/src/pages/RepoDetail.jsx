@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo, saveIssue, unsaveIssue, trackContribution, sendGuideFeedback, claimRepository } from '../api';
+import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo, saveIssue, unsaveIssue, sendGuideFeedback, claimRepository } from '../api';
 import { useAuth } from '../contexts/auth';
 import AuthPanel from '../components/AuthPanel';
 import ChatDrawer from '../components/ChatDrawer';
@@ -60,8 +60,8 @@ export default function RepoDetail() {
     if (!user) { setAuthMsg({ text: 'Please login first to use the Beginner Guide.', type: 'error' }); return; }
     setChatIssue(issue);
   };
-  const save = async (issue) => { try { issue.is_saved ? await unsaveIssue(repo.id, issue.id) : await saveIssue(repo.id, issue.id); setIssues(items => items.map(i => i.id === issue.id ? { ...i, is_saved: !issue.is_saved } : i)); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
-  const track = async (issue) => { try { await trackContribution({ issue_id: issue.id, status: 'planned' }); setAuthMsg({ text: 'Added to your contribution tracker.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
+  const save = async (issue) => { try { issue.is_saved ? await unsaveIssue(repo.id, issue.id) : await saveIssue(issue.id, 'saved'); setIssues(items => items.map(i => i.id === issue.id ? { ...i, is_saved: !issue.is_saved } : i)); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
+  const track = async (issue) => { try { await saveIssue(issue.id, 'in_progress'); setAuthMsg({ text: 'Marked in progress in your tracker.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
   const feedback = async (issue, helpful) => { try { await sendGuideFeedback(issue.id, helpful); setAuthMsg({ text: 'Thanks — your guide feedback was saved.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
   const claim = async () => { try { const r = await claimRepository(repo.id); setAuthMsg({ text: `Maintainer claim: ${r.status}.`, type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
 

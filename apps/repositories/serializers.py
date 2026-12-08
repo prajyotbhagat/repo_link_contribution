@@ -1,5 +1,15 @@
 from rest_framework import serializers
-from .models import Repository, Issue
+from .models import Repository, Issue, UserProfile
+
+
+class ProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserProfile
+        fields = ['skills', 'level', 'hours_per_week', 'interests_text']
+
+    def validate_level(self, value):
+        if not 1 <= value <= 5: raise serializers.ValidationError('Level must be between 1 and 5.')
+        return value
 
 
 class IssueSerializer(serializers.ModelSerializer):
@@ -13,7 +23,7 @@ class IssueSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'github_issue_number', 'title', 'issue_url',
             'state', 'labels', 'created_at', 'days_ago',
-            'is_good_first_issue', 'ai_summary', 'ai_learning_guide', 'difficulty_score',
+            'is_good_first_issue', 'ai_summary', 'ai_learning_guide', 'difficulty_score', 'difficulty', 'est_hours', 'comment_count',
             'difficulty_label', 'is_saved',
             'repository_name',
         ]
@@ -26,7 +36,7 @@ class IssueSerializer(serializers.ModelSerializer):
         return delta.days
 
     def get_difficulty_label(self, obj):
-        return 'Beginner' if obj.difficulty_score < 35 else 'Intermediate' if obj.difficulty_score < 65 else 'Advanced'
+        return 'Beginner' if obj.difficulty <= 2 else 'Intermediate' if obj.difficulty <= 3 else 'Advanced'
 
     def get_is_saved(self, obj):
         request = self.context.get('request')

@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/auth';
 
 export default function AuthPanel({ authMsg, setAuthMsg }) {
   const { user, login, register, logout } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [open, setOpen] = useState(false);
 
   const handle = async (fn, label) => {
     setAuthMsg({ text: '', type: '' });
@@ -30,14 +32,8 @@ export default function AuthPanel({ authMsg, setAuthMsg }) {
         </div>
       ) : (
         <div className="auth-user">
-          <div className="profile-chip">
-            <span className="profile-icon">◉</span>
-            <div className="profile-copy">
-              <span className="profile-email">{user.email}</span>
-              <span className="profile-note">Issue email alerts active</span>
-            </div>
-          </div>
-          <button className="btn btn-sm btn-outline" onClick={async () => { await logout(); setAuthMsg({ text: 'Logged out.', type: 'success' }); }}>Logout</button>
+          <button className="avatar-button" aria-label="Open account menu" aria-expanded={open} onClick={() => setOpen(!open)}>{user.email[0].toUpperCase()}</button>
+          {open && <div className="account-menu"><strong>{user.email}</strong><Link to="/maintainer" onClick={() => setOpen(false)}>Maintainer</Link><button onClick={async () => { await logout(); setOpen(false); setAuthMsg({ text: 'Logged out.', type: 'success' }); }}>Logout</button></div>}
         </div>
       )}
       {authMsg?.text && (

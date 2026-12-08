@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { fetchRepos, starRepo, unstarRepo } from '../api';
-import AuthPanel from '../components/AuthPanel';
+import AppNav from '../components/AppNav';
 import GlassSelect from '../components/GlassSelect';
 import { useAuth } from '../contexts/auth';
 import SiteFooter from '../components/SiteFooter';
-import { Link } from 'react-router-dom';
 
 function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n ?? 0); }
 function pct(v) { return Math.min(100, Math.max(0, v || 0)).toFixed(1); }
@@ -73,23 +72,10 @@ function RepoCard({ repo, isAuthenticated, onStar }) {
 
       <div className="card-desc">{repo.description || 'No description available.'}</div>
 
-      <div className="metrics">
-        {[
-          { label: 'Activity', val: repo.activity_score, cls: 'bar-activity' },
-          { label: 'Beginner', val: repo.beginner_score, cls: 'bar-beginner' },
-          { label: 'Docs', val: repo.doc_score, cls: 'bar-doc' },
-          { label: 'Popularity', val: repo.popularity_score, cls: 'bar-popularity' },
-          { label: 'Maintenance', val: repo.maintenance_score, cls: 'bar-maintenance' },
-        ].map(({ label, val, cls }) => (
-          <div className="metric" key={label}>
-            <span className="metric-label">{label}</span>
-            <div className="metric-bar-bg">
-              <div className={`metric-bar ${cls}`} style={{ width: `${pct(val)}%` }} />
-            </div>
-            <span className="metric-val">{pct(val)}</span>
-          </div>
-        ))}
-      </div>
+      <details className="repo-health">
+        <summary>Repo health</summary>
+        <div>Activity {pct(repo.activity_score)} · Beginner friendly {pct(repo.beginner_score)} · Docs {pct(repo.doc_score)} · Maintenance {pct(repo.maintenance_score)}</div>
+      </details>
 
       <a className="issues-toggle" onClick={() => navigate(`/repo/${repo.id}`)} style={{ cursor: 'pointer' }}>
         <span>🐛 Recent Issues</span>
@@ -197,20 +183,7 @@ export default function Dashboard() {
     <div className="page-shell">
       <div className="hero-backdrop" aria-hidden="true" />
 
-      <nav className="top-nav">
-        <div className="top-nav-inner">
-          <div className="top-nav-left">
-            <a className="nav-brand" href="#/" onClick={e => { e.preventDefault(); resetFilters(); }}>
-              <span className="nav-brand-dot" />
-              <span>RepoRadar</span>
-            </a>
-            <button className="nav-pill-btn" onClick={resetFilters}>Top Repos</button>
-          </div>
-          <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
-          {user && <Link className="nav-pill-btn" to="/workspace">My workspace</Link>}
-          {user && <Link className="nav-pill-btn" to="/maintainer">Maintainer</Link>}
-        </div>
-      </nav>
+      <AppNav authMsg={authMsg} setAuthMsg={setAuthMsg} />
 
       <header className="hero-header">
         <div className="hero-inner">

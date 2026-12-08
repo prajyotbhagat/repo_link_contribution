@@ -118,7 +118,7 @@ class GitHubCrawlerService:
         from datetime import datetime, timezone, timedelta
         from django.utils.dateparse import parse_datetime
         from apps.analytics.summarizer import summarize_issue, generate_learning_guide
-        from apps.repositories.matching import embed_text, issue_difficulty
+        from apps.repositories.matching import embed_text, issue_difficulty, calculate_difficulty
 
         cutoff = datetime.now(timezone.utc) - timedelta(days=5)
 
@@ -178,6 +178,7 @@ class GitHubCrawlerService:
                     "issue_url": issue_data["html_url"],
                     "state": state,
                     "labels": labels,
+                    "comment_count": issue_data.get('comments', 0),
                     "created_at": created_at,
                     "is_good_first_issue": is_gfi,
                     "ai_summary": ai_summary,
@@ -187,9 +188,10 @@ class GitHubCrawlerService:
             # Compute once at ingestion; both values are persisted and used by
             # profile matching and the issue difficulty UI.
             issue.difficulty_score = issue_difficulty(issue)
+            issue.difficulty, issue.est_hours = calculate_difficulty(issue)
             if not issue.embedding:
                 issue.embedding = embed_text(f"{issue.title}\n{issue.body or ''}\n{' '.join(labels)}")
-            issue.save(update_fields=['difficulty_score', 'embedding'])
+            issue.save(update_fields=['difficulty_score', 'difficulty', 'est_hours', 'embedding'])
             if created:
                 send_issue_notifications(issue)
 

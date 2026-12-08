@@ -131,11 +131,15 @@ export const sendChatMessage = (session_id, message) =>
 export const fetchProfile = () => apiFetch('/profile/');
 export const updateProfile = (data) => apiFetch('/profile/', { method: 'PATCH', body: JSON.stringify(data) });
 export const fetchIssueMatches = () => apiFetch('/matches/issues/');
+export const fetchMatches = ({ language = '', max_difficulty = 5 } = {}) => apiFetch(`/matches/?limit=20&language=${encodeURIComponent(language)}&max_difficulty=${max_difficulty}`);
 export const fetchContributions = () => apiFetch('/contributions/');
 export const trackContribution = (data) => apiFetch('/contributions/', { method: 'POST', body: JSON.stringify(data) });
 export const updateContribution = (id, data) => apiFetch(`/contributions/${id}/`, { method: 'PATCH', body: JSON.stringify(data) });
-export const saveIssue = (repoId, issueId) => apiFetch(`/repos/${repoId}/save_issue/`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) });
+export const saveIssue = (issueId, status = 'saved') => apiFetch('/saved-issues/', { method: 'POST', body: JSON.stringify({ issue_id: issueId, status }) });
 export const unsaveIssue = (repoId, issueId) => apiFetch(`/repos/${repoId}/unsave_issue/`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) });
+export const updateSavedIssue = (savedId, data) => apiFetch(`/saved-issues/${savedId}/`, { method: 'PATCH', body: JSON.stringify(data) });
+export const fetchSavedIssues = () => apiFetch('/saved-issues/');
+export const sendIssueFeedback = (issueId, kind) => apiFetch(`/issues/${issueId}/feedback-kind/`, { method: 'POST', body: JSON.stringify({ kind }) });
 export const sendGuideFeedback = (issueId, helpful) => apiFetch(`/issues/${issueId}/feedback/`, { method: 'POST', body: JSON.stringify({ helpful }) });
 export const claimRepository = (repository_id) => apiFetch('/maintainer/claim/', { method: 'POST', body: JSON.stringify({ repository_id }) });
 export const fetchMaintainerStats = (repoId) => apiFetch(`/maintainer/repositories/${repoId}/stats/`);

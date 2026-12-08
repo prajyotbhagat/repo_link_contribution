@@ -45,6 +45,9 @@ class Issue(models.Model):
     labels = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(null=True, blank=True)
     difficulty_score = models.FloatField(default=0)
+    difficulty = models.PositiveSmallIntegerField(default=3)
+    est_hours = models.PositiveSmallIntegerField(default=4)
+    comment_count = models.PositiveIntegerField(default=0)
     is_good_first_issue = models.BooleanField(default=False)
     ai_summary = models.TextField(blank=True, null=True)
     ai_learning_guide = models.TextField(blank=True, null=True)
@@ -61,14 +64,20 @@ class UserProfile(models.Model):
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile')
     skills = models.JSONField(default=list, blank=True)
     bio = models.TextField(blank=True)
+    level = models.PositiveSmallIntegerField(default=1)
+    hours_per_week = models.PositiveSmallIntegerField(default=2)
+    interests_text = models.TextField(blank=True)
     embedding = models.JSONField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
 
 class SavedIssue(models.Model):
+    STATUS_CHOICES = [('saved', 'Saved'), ('in_progress', 'In progress'), ('merged', 'Merged')]
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='saved_issues')
     issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name='saves')
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='saved')
 
     class Meta:
         unique_together = ('user', 'issue')
@@ -107,6 +116,17 @@ class GuideFeedback(models.Model):
 
     class Meta:
         unique_together = ('issue', 'user')
+
+
+class IssueFeedback(models.Model):
+    KINDS = [('not_relevant', 'Not relevant'), ('guide_helpful', 'Guide helpful'), ('guide_unhelpful', 'Guide unhelpful')]
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='issue_feedback')
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name='feedback')
+    kind = models.CharField(max_length=20, choices=KINDS)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('user', 'issue', 'kind')
 
 
 class RepositoryWatch(models.Model):

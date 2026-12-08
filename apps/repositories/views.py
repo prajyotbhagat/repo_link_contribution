@@ -1,5 +1,6 @@
 import math
 import os
+from datetime import datetime, timezone
 from django.contrib.auth import authenticate, get_user_model
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -11,12 +12,13 @@ from django.views.decorators.cache import cache_page
 from django.utils.decorators import method_decorator
 import logging
 from django.conf import settings
+from django.db import transaction
 
 from .models import (Repository, RepositoryWatch, Issue, BeginnerChatSession, ChatMessage,
-                     UserProfile, SavedIssue, Contribution, RepositoryClaim, GuideFeedback)
-from .serializers import RepositorySerializer, IssueSerializer
+                     UserProfile, SavedIssue, Contribution, RepositoryClaim, GuideFeedback, IssueFeedback)
+from .serializers import RepositorySerializer, IssueSerializer, ProfileSerializer
 from .limits import consume_daily_ai_request
-from .matching import embed_text, lexical_score, issue_difficulty, cosine_similarity as embedding_similarity
+from .matching import lexical_score, cosine_similarity as embedding_similarity
 
 logger = logging.getLogger(__name__)
 
@@ -242,18 +244,19 @@ class ProfileView(APIView):
 
     def get(self, request):
         profile, _ = UserProfile.objects.get_or_create(user=request.user)
-        return Response({'email': request.user.email, 'skills': profile.skills, 'bio': profile.bio})
+        return Response({'email': request.user.email, **ProfileSerializer(profile).data})
 
-    def patch(self, request):
-        skills = request.data.get('skills', [])
-        if not isinstance(skills, list) or any(not isinstance(x, str) for x in skills):
-            return Response({'detail': 'skills must be an array of strings.'}, status=status.HTTP_400_BAD_REQUEST)
+    def _save(self, request, partial):
         profile, _ = UserProfile.objects.get_or_create(user=request.user)
-        profile.skills = [x.strip()[:64] for x in skills if x.strip()][:20]
-        profile.bio = (request.data.get('bio', profile.bio) or '')[:1000]
-        profile.embedding = embed_text('Skills: ' + ', '.join(profile.skills) + '. ' + profile.bio)
-        profile.save()
-        return Response({'email': request.user.email, 'skills': profile.skills, 'bio': profile.bio})
+        serializer = ProfileSerializer(profile, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        profile = serializer.save(skills=[x.strip()[:64] for x in serializer.validated_data.get('skills', profile.skills) if x.strip()][:20])
+        from apps.analytics.tasks import embed_profile
+        transaction.on_commit(lambda: embed_profile.delay(profile.id))
+        return Response({'email': request.user.email, **ProfileSerializer(profile).data}, status=status.HTTP_200_OK)
+
+    def put(self, request): return self._save(request, partial=False)
+    def patch(self, request): return self._save(request, partial=True)
 
 
 class IssueMatchesView(APIView):
@@ -261,16 +264,71 @@ class IssueMatchesView(APIView):
 
     def get(self, request):
         profile, _ = UserProfile.objects.get_or_create(user=request.user)
-        issues = Issue.objects.select_related('repository').filter(state='open').order_by('-created_at')[:300]
+        limit = min(max(int(request.query_params.get('limit', 20)), 1), 50)
+        language = request.query_params.get('language', '').strip()
+        max_difficulty = min(max(int(request.query_params.get('max_difficulty', 5)), 1), 5)
+        issues = Issue.objects.select_related('repository').filter(state='open', difficulty__lte=max_difficulty)
+        if language: issues = issues.filter(repository__language__iexact=language)
+        issues = list(issues.order_by('-created_at')[:300])
+        cold_start = not profile.skills and not profile.interests_text
+        if cold_start:
+            issues = [i for i in issues if i.is_good_first_issue or (i.repository.beginner_score >= 10 and i.repository.maintenance_score >= 50)]
+        dismissed = list(IssueFeedback.objects.filter(user=request.user, kind='not_relevant').select_related('issue').exclude(issue__embedding__isnull=True))
         matches = []
         for issue in issues:
-            score = embedding_similarity(profile.embedding, issue.embedding) if profile.embedding and issue.embedding else lexical_score(profile.skills, issue)
-            if score > 0:
-                matches.append((score, issue))
+            semantic = max(0, embedding_similarity(profile.embedding, issue.embedding)) if profile.embedding and issue.embedding else 0
+            skill = lexical_score(profile.skills, issue)
+            difficulty_fit = 1 - abs(profile.level - issue.difficulty) / 4
+            maintenance = issue.repository.maintenance_score / 100
+            age = max(0, (datetime.now(timezone.utc) - issue.created_at).days) if issue.created_at else 30
+            recency = math.exp(-age / 30)
+            score = .35 * semantic + .25 * skill + .20 * difficulty_fit + .12 * maintenance + .08 * recency
+            # Explicit not-relevant feedback lowers semantically similar issues.
+            if issue.embedding and any(embedding_similarity(issue.embedding, f.issue.embedding) > .7 for f in dismissed): score -= .20
+            reasons = []
+            skills = [s for s in profile.skills if s.lower() in f"{issue.repository.language or ''} {' '.join(issue.repository.topics)}".lower()]
+            if skills: reasons.append(f"Uses {', '.join(skills[:2])}")
+            if abs(profile.level - issue.difficulty) <= 1: reasons.append('Right difficulty for you')
+            if issue.repository.maintenance_score >= 70: reasons.append('Maintainers respond fast')
+            if issue.is_good_first_issue: reasons.append('Labeled good first issue')
+            matches.append((score, issue, reasons[:3]))
         matches.sort(key=lambda item: item[0], reverse=True)
-        data = IssueSerializer([i for _, i in matches[:50]], many=True, context={'request': request}).data
-        for row, (score, _) in zip(data, matches): row['match_score'] = round(score * 100)
-        return Response({'matches': data, 'uses_embeddings': bool(profile.embedding)})
+        result = []
+        for score, issue, reasons in matches[:limit]:
+            result.append({'issue': IssueSerializer(issue, context={'request': request}).data, 'repo': {'id': issue.repository_id, 'full_name': issue.repository.full_name, 'language': issue.repository.language, 'maintenance_score': issue.repository.maintenance_score}, 'match': round(max(0, score) * 100), 'reasons': reasons, 'difficulty': issue.difficulty, 'est_hours': issue.est_hours})
+        return Response({'results': result, 'cold_start': cold_start})
+
+
+class SavedIssuesView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    def get(self, request):
+        saved = SavedIssue.objects.filter(user=request.user).select_related('issue__repository').order_by('-updated_at')
+        return Response({'results': [{'id': x.id, 'status': x.status, 'issue': IssueSerializer(x.issue, context={'request': request}).data} for x in saved]})
+    def post(self, request):
+        issue = Issue.objects.filter(id=request.data.get('issue_id')).first()
+        if not issue: return Response({'detail': 'Issue not found.'}, status=404)
+        status_value = request.data.get('status', 'saved')
+        if status_value not in dict(SavedIssue.STATUS_CHOICES): return Response({'detail': 'Invalid status.'}, status=400)
+        saved, created = SavedIssue.objects.update_or_create(user=request.user, issue=issue, defaults={'status': status_value})
+        return Response({'id': saved.id, 'status': saved.status}, status=201 if created else 200)
+    def patch(self, request, saved_id):
+        saved = SavedIssue.objects.filter(id=saved_id, user=request.user).first()
+        if not saved: return Response({'detail': 'Saved issue not found.'}, status=404)
+        if request.data.get('status') not in dict(SavedIssue.STATUS_CHOICES): return Response({'detail': 'Invalid status.'}, status=400)
+        saved.status = request.data['status']; saved.save(update_fields=['status', 'updated_at'])
+        return Response({'id': saved.id, 'status': saved.status})
+    def delete(self, request, saved_id):
+        deleted, _ = SavedIssue.objects.filter(id=saved_id, user=request.user).delete()
+        return Response(status=204 if deleted else 404)
+
+
+class IssueFeedbackKindView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    def post(self, request, issue_id):
+        kind = request.data.get('kind')
+        if kind not in dict(IssueFeedback.KINDS): return Response({'detail': 'Invalid feedback kind.'}, status=400)
+        IssueFeedback.objects.get_or_create(user=request.user, issue_id=issue_id, kind=kind)
+        return Response({'kind': kind}, status=201)
 
 
 class ContributionsView(APIView):
