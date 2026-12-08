@@ -598,3 +598,11 @@ body { background: var(--bg); color: var(--text); }
 .issue-card:has(.guide-layout) { overflow: visible; }
 @media (max-width: 1024px) { .guide-layout { display: block; max-width: 768px; padding: 0 24px; }.guide-toc { display: none; }.guide-layout .learn-guide { max-width: 720px; margin: 0 auto; } }
 @media (max-width: 480px) { .guide-layout { padding: 0 16px; }.guide-header h1 { font-size: 28px; }.guide-hook { font-size: 18px; }.concept-grid { grid-template-columns: 1fr; } }
+
+/* Recent-issue guides are mounted only after their first explicit expansion. */
+.collapse-all-guides { border: 0; padding: 0; color: var(--accent); background: transparent; font: inherit; font-size: .84rem; cursor: pointer; }
+.issue-guide-panel { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 200ms ease, opacity 200ms ease; }
+.issue-guide-panel.is-open { grid-template-rows: 1fr; opacity: 1; }
+.issue-guide-panel-inner { min-height: 0; overflow: hidden; }
+.collapse-guide-button { border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; color: var(--muted); background: transparent; font: inherit; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .issue-guide-panel { transition: none; } }

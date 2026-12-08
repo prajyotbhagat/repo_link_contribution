@@ -39,7 +39,7 @@ function Checklist({ items, checkable = false }) {
   return <ul className="guide-checklist">{(items || []).map((item, index) => <li key={`${item}-${index}`}>{checkable ? <label><input type="checkbox" checked={!!done[index]} onChange={() => setDone({ ...done, [index]: !done[index] })}/><span>{item}</span></label> : <><span aria-hidden="true">✓</span>{item}</>}</li>)}</ul>;
 }
 
-export default function LearnWithBugsGuide({ issue, guide, onRegenerate }) {
+export default function LearnWithBugsGuide({ issue, guide, onRegenerate, onCollapse }) {
   const data = useMemo(() => parseGuide(guide), [guide]);
   const [doneSteps, setDoneSteps] = useState(() => { try { return JSON.parse(localStorage.getItem(`reporadar:guide-progress:${issue.id}`) || '{}'); } catch { return {}; } });
   const [hints, setHints] = useState({});
@@ -49,8 +49,8 @@ export default function LearnWithBugsGuide({ issue, guide, onRegenerate }) {
   const storageKey = `reporadar:guide-progress:${issue.id}`;
   useEffect(() => { if (!data) return undefined; const observer = new IntersectionObserver((entries) => entries.forEach((entry) => entry.isIntersecting && setToc(entry.target.id)), { rootMargin: '-25% 0px -65% 0px' }); document.querySelectorAll('[data-guide-section]').forEach((node) => observer.observe(node)); return () => observer.disconnect(); }, [data]);
   if (guide === undefined || guide === null) return <div className="guide-skeleton" aria-label="Generating guide"><i/><i/><i/></div>;
-  if (!guide) return <div className="guide-error"><h2>Your guide needs another try</h2><p>We could not prepare the learning guide yet.</p><button className="btn" onClick={onRegenerate}>Regenerate</button></div>;
-  if (!data) return <LegacyGuide markdown={guide}/>;
+  if (!guide) return <div className="guide-error"><h2>Your guide needs another try</h2><p>We could not prepare the learning guide yet.</p><button className="btn" onClick={onRegenerate}>Regenerate</button>{onCollapse && <button type="button" className="collapse-guide-button" onClick={onCollapse}>Collapse guide</button>}</div>;
+  if (!data) return <><LegacyGuide markdown={guide}/>{onCollapse && <button type="button" className="collapse-guide-button" onClick={onCollapse}>Collapse guide</button>}</>;
   const learn = data.you_will_learn || data.learning_objectives || [];
   const steps = data.steps || data.path || [];
   const progress = steps.length ? Math.round(Object.values(doneSteps).filter(Boolean).length / steps.length * 100) : 0;
@@ -67,6 +67,6 @@ export default function LearnWithBugsGuide({ issue, guide, onRegenerate }) {
     {data.solution_outline && <section><h2>Stuck? See the solution outline</h2>{!outline ? <button className="btn btn-outline" onClick={() => setOutline(window.confirm('Show the solution outline?'))}>Show outline</button> : <div className="solution-outline">{data.solution_outline}</div>}</section>}
     <section id="verify" data-guide-section className="verify-grid"><div><h2>Verify your fix</h2><Checklist items={data.verify_your_fix || data.verify || []}/></div><div><h2>Common pitfalls</h2><Checklist items={data.common_pitfalls || []}/></div></section>
     <section><div className="pr-heading"><h2>PR checklist</h2><button onClick={copyPr}>Copy as markdown</button></div><Checklist checkable items={data.pr_checklist || []}/></section>
-    <footer className="guide-footer"><div><strong>Was this guide helpful?</strong><button aria-label="Guide helpful" onClick={() => reportFeedback('guide_helpful')}>👍</button><button aria-label="Guide unhelpful" onClick={() => reportFeedback('guide_unhelpful')}>👎</button>{feedback && <p>{feedback}</p>}</div><a href={`mailto:support@reporadar.local?subject=Guide problem: ${encodeURIComponent(issue.title)}`}>Report a problem</a><a className="btn" href={issue.issue_url} target="_blank" rel="noreferrer">Open issue on GitHub</a></footer>
+    <footer className="guide-footer"><div><strong>Was this guide helpful?</strong><button aria-label="Guide helpful" onClick={() => reportFeedback('guide_helpful')}>👍</button><button aria-label="Guide unhelpful" onClick={() => reportFeedback('guide_unhelpful')}>👎</button>{feedback && <p>{feedback}</p>}</div><a href={`mailto:support@reporadar.local?subject=Guide problem: ${encodeURIComponent(issue.title)}`}>Report a problem</a><a className="btn" href={issue.issue_url} target="_blank" rel="noreferrer">Open issue on GitHub</a>{onCollapse && <button type="button" className="collapse-guide-button" onClick={onCollapse}>Collapse guide</button>}</footer>
   </article><nav className="guide-toc" aria-label="Guide table of contents">{sections.map(([id, label]) => <a className={toc === id ? 'active' : ''} key={id} href={`#${id}`}>{label}</a>)}</nav></div>;
 }

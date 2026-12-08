@@ -25,6 +25,9 @@ export default function RepoDetail() {
   const [loading, setLoading] = useState(true);
   const [authMsg, setAuthMsg] = useState({ text: '', type: '' });
   const [chatIssue, setChatIssue] = useState(null);
+  const [openGuideIds, setOpenGuideIds] = useState(() => new Set());
+  const [mountedGuideIds, setMountedGuideIds] = useState(() => new Set());
+  const issueCardRefs = useRef({});
   const prevUserIdRef = useRef(undefined);
 
   useEffect(() => {
@@ -64,6 +67,22 @@ export default function RepoDetail() {
   const save = async (issue) => { try { issue.is_saved ? await unsaveIssue(repo.id, issue.id) : await saveIssue(issue.id, 'saved'); setIssues(items => items.map(i => i.id === issue.id ? { ...i, is_saved: !issue.is_saved } : i)); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
   const track = async (issue) => { try { await saveIssue(issue.id, 'in_progress'); setAuthMsg({ text: 'Marked in progress in your tracker.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
   const claim = async () => { try { const r = await claimRepository(repo.id); setAuthMsg({ text: `Maintainer claim: ${r.status}.`, type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
+  const toggleGuide = (issueId) => {
+    setOpenGuideIds((current) => {
+      const next = new Set(current);
+      if (next.has(issueId)) next.delete(issueId);
+      else {
+        next.add(issueId);
+        setMountedGuideIds((mounted) => new Set(mounted).add(issueId));
+      }
+      return next;
+    });
+  };
+  const collapseGuide = (issueId) => {
+    setOpenGuideIds((current) => { const next = new Set(current); next.delete(issueId); return next; });
+    requestAnimationFrame(() => issueCardRefs.current[issueId]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+  };
+  const collapseAllGuides = () => setOpenGuideIds(new Set());
 
 
 
@@ -132,18 +151,27 @@ export default function RepoDetail() {
               <h2>Recent Issues</h2>
               <p>Open issues from the last 5 days for this repository.</p>
             </div>
+            {openGuideIds.size > 0 && <button type="button" className="collapse-all-guides" onClick={collapseAllGuides}>Collapse all</button>}
           </div>
           {issues.length === 0 ? (
             <div className="empty">No open issues were created in the last 5 days.</div>
           ) : (
             <div className="issues-list">
               {issues.map(issue => (
-                <article key={issue.id} className="issue-card">
+                <article key={issue.id} className="issue-card" ref={(node) => { issueCardRefs.current[issue.id] = node; }}>
                   <div className="issue-card-header">
                     <a className="issue-title" href={issue.issue_url} target="_blank" rel="noopener noreferrer">
                       #{issue.github_issue_number} {issue.title}
                     </a>
-                    <button className="chat-btn" onClick={() => openChat(issue)}>Guide for Beginner 💬</button>
+                    <button
+                      type="button"
+                      className="chat-btn"
+                      aria-expanded={openGuideIds.has(issue.id)}
+                      aria-controls={`guide-${issue.id}`}
+                      onClick={() => toggleGuide(issue.id)}
+                    >
+                      {openGuideIds.has(issue.id) ? 'Hide guide ▲' : 'Guide for Beginner ▼'}
+                    </button>
                   </div>
                   <div className="issue-meta">
                     <span className="issue-age">{issueAge(issue.days_ago)}</span>
@@ -154,7 +182,7 @@ export default function RepoDetail() {
                   </div>
                   <div className="issue-actions"><span className={`difficulty difficulty-${issue.difficulty_label?.toLowerCase()}`}>{issue.difficulty_label}</span><button onClick={() => save(issue)}>{issue.is_saved ? 'Saved' : 'Save issue'}</button><button onClick={() => track(issue)}>Track contribution</button></div>
                   {issue.ai_summary && <div className="summary">{issue.ai_summary}</div>}
-                  {issue.ai_learning_guide && <LearnWithBugsGuide issue={issue} guide={issue.ai_learning_guide} onRegenerate={() => openChat(issue)} />}
+                  {mountedGuideIds.has(issue.id) && <div id={`guide-${issue.id}`} className={`issue-guide-panel ${openGuideIds.has(issue.id) ? 'is-open' : ''}`} aria-hidden={!openGuideIds.has(issue.id)}><div className="issue-guide-panel-inner"><LearnWithBugsGuide issue={issue} guide={issue.ai_learning_guide} onRegenerate={() => openChat(issue)} onCollapse={() => collapseGuide(issue.id)} /></div></div>}
                 </article>
               ))}
             </div>
