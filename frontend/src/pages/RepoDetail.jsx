@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo } from '../api';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuth } from '../contexts/auth';
 import AuthPanel from '../components/AuthPanel';
 import ChatDrawer from '../components/ChatDrawer';
+import SiteFooter from '../components/SiteFooter';
 
 function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n ?? 0); }
 
@@ -153,6 +154,7 @@ export default function RepoDetail() {
           )}
         </section>
       </main>
+      <SiteFooter />
       {chatIssue && <ChatDrawer issue={chatIssue} onClose={() => setChatIssue(null)} />}
     </div>
   );

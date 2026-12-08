@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { fetchRepos, starRepo, unstarRepo } from '../api';
 import AuthPanel from '../components/AuthPanel';
 import GlassSelect from '../components/GlassSelect';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuth } from '../contexts/auth';
+import SiteFooter from '../components/SiteFooter';
 
 function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n ?? 0); }
 function pct(v) { return Math.min(100, Math.max(0, v || 0)).toFixed(1); }
@@ -273,6 +274,7 @@ export default function Dashboard() {
           </div>
         )}
       </main>
+      <SiteFooter />
     </div>
   );
 }

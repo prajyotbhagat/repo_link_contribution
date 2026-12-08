@@ -1,7 +1,6 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getMe, login as apiLogin, register as apiRegister, logout as apiLogout } from '../api';
-
-const AuthContext = createContext(null);
+import { AuthContext } from './context';
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined); // undefined = loading
@@ -33,5 +32,3 @@ export function AuthProvider({ children }) {
     </AuthContext.Provider>
   );
 }
-
-export const useAuth = () => useContext(AuthContext);

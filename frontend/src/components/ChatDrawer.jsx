@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { startChat, sendChatMessage } from '../api';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuth } from '../contexts/auth';
 
 const mdComponents = {
   p: ({ children }) => <p style={{ marginBottom: '0.6rem', lineHeight: 1.65 }}>{children}</p>,
