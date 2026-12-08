@@ -9,10 +9,14 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
 from django.views.decorators.cache import cache_page
 from django.utils.decorators import method_decorator
-import google.generativeai as genai
+import logging
+from django.conf import settings
 
 from .models import Repository, RepositoryWatch, Issue, BeginnerChatSession, ChatMessage
 from .serializers import RepositorySerializer
+from .limits import consume_daily_ai_request
+
+logger = logging.getLogger(__name__)
 
 User = get_user_model()
 
@@ -154,14 +158,11 @@ class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
             has_embeddings = repos.exclude(embedding__isnull=True).exclude(embedding=[]).exists()
 
         if query and api_key and has_embeddings:
-            genai.configure(api_key=api_key)
             try:
-                result = genai.embed_content(
-                    model="models/gemini-embedding-2",
-                    content=query,
-                    task_type="retrieval_query"
-                )
-                query_embedding = result['embedding']
+                from google import genai
+                client = genai.Client(api_key=api_key)
+                result = client.models.embed_content(model=settings.GEMINI_EMBEDDING_MODEL, contents=query)
+                query_embedding = result.embeddings[0].values
 
                 repos_list = list(repos)
                 scored_repos = []
@@ -177,8 +178,8 @@ class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
                 
                 serializer = self.get_serializer(repos_res, many=True)
                 return Response(serializer.data)
-            except Exception as e:
-                print(f"Error generating query embedding: {e}")
+            except Exception:
+                logger.exception("Query embedding generation failed")
 
         # --- FALLBACK TEXT SEARCH ---
         # If semantic search is unavailable, unsupported, or fails, run standard SQL keyword matching
@@ -225,6 +226,8 @@ class ChatStartView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        if not consume_daily_ai_request(request.user.id):
+            return Response({'error': 'Daily AI request limit reached.'}, status=status.HTTP_429_TOO_MANY_REQUESTS)
         issue_id = request.data.get('issue_id')
         try:
             issue = Issue.objects.select_related('repository').get(id=issue_id)
@@ -260,12 +263,12 @@ class ChatStartView(APIView):
         try:
             chat_completion = client.chat.completions.create(
                 messages=[{"role": "system", "content": system_prompt}],
-                model="llama-3.3-70b-versatile",
+                model=settings.GROQ_MODEL,
             )
             assistant_response = chat_completion.choices[0].message.content.strip()
             ChatMessage.objects.create(session=session, role='assistant', content=assistant_response)
-        except Exception as e:
-            print(f"Groq API Error: {e}")
+        except Exception:
+            logger.exception("Chat start completion failed")
             assistant_response = "I'm sorry, I'm having trouble connecting to my brain right now. Are you ready to get started?"
             ChatMessage.objects.create(session=session, role='assistant', content=assistant_response)
 
@@ -279,6 +282,8 @@ class ChatMessageView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, session_id):
+        if not consume_daily_ai_request(request.user.id):
+            return Response({'error': 'Daily AI request limit reached.'}, status=status.HTTP_429_TOO_MANY_REQUESTS)
         user_message = request.data.get('message', '').strip()
         if not user_message:
             return Response({'error': 'Message cannot be empty'}, status=400)
@@ -303,12 +308,12 @@ class ChatMessageView(APIView):
         try:
             chat_completion = client.chat.completions.create(
                 messages=messages,
-                model="llama-3.3-70b-versatile",
+                model=settings.GROQ_MODEL,
             )
             assistant_response = chat_completion.choices[0].message.content.strip()
             ChatMessage.objects.create(session=session, role='assistant', content=assistant_response)
-        except Exception as e:
-            print(f"Groq API Error: {e}")
+        except Exception:
+            logger.exception("Chat completion failed")
             assistant_response = "Sorry, I encountered an error while thinking."
             ChatMessage.objects.create(session=session, role='assistant', content=assistant_response)
 

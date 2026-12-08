@@ -7,6 +7,7 @@ import os
 from dotenv import load_dotenv
 from celery.schedules import crontab
 from datetime import timedelta
+import logging.config
 
 load_dotenv()
 
@@ -261,3 +262,23 @@ CACHES = {
         'TIMEOUT': 60 * 15,
     }
 }
+
+# AI provider/model IDs are configuration, allowing controlled upgrades without
+# a code deploy. Values reflect the providers' current SDKs as of 2026-12.
+GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')
+GEMINI_EMBEDDING_MODEL = os.getenv('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001')
+GROQ_MODEL = os.getenv('GROQ_MODEL', 'openai/gpt-oss-120b')
+AI_CACHE_TIMEOUT = int(os.getenv('AI_CACHE_TIMEOUT', str(60 * 60 * 24 * 30)))
+AI_CHAT_REQUESTS_PER_DAY = int(os.getenv('AI_CHAT_REQUESTS_PER_DAY', '20'))
+
+LOGGING = {
+    'version': 1, 'disable_existing_loggers': False,
+    'formatters': {'verbose': {'format': '[{levelname}] {asctime} {name} — {message}', 'style': '{'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'verbose'}},
+    'root': {'handlers': ['console'], 'level': os.getenv('LOG_LEVEL', 'INFO')},
+}
+
+SENTRY_DSN = os.getenv('SENTRY_DSN', '')
+if SENTRY_DSN:
+    import sentry_sdk
+    sentry_sdk.init(dsn=SENTRY_DSN, traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.05')), send_default_pii=False)

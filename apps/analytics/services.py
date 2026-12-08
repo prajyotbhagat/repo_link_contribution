@@ -4,7 +4,10 @@ from apps.repositories.models import Repository, Issue
 from apps.analytics.nlp import analyze_readme_quality
 
 import os
-import google.generativeai as genai
+import logging
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 class AnalyticsService:
     @staticmethod
@@ -68,22 +71,23 @@ class AnalyticsService:
             repo.maintenance_score * 0.133
         )
         
-        # Generate Vector Embedding using Gemini API
+        # Embeddings only change when repository content changes; preserving an
+        # existing vector prevents a crawl from repeatedly incurring AI cost.
         try:
             api_key = os.environ.get("GEMINI_API_KEY")
-            if api_key:
-                genai.configure(api_key=api_key)
+            if api_key and not repo.embedding:
+                from google import genai
+                client = genai.Client(api_key=api_key)
                 topics_str = " ".join(repo.topics) if repo.topics else ""
                 readme_snippet = (repo.readme or "")[:1000]
                 text_to_embed = f"{repo.name}. {repo.description}. Topics: {topics_str}. README: {readme_snippet}"
                 
-                result = genai.embed_content(
-                    model="models/gemini-embedding-2",
-                    content=text_to_embed,
-                    task_type="retrieval_document"
+                result = client.models.embed_content(
+                    model=settings.GEMINI_EMBEDDING_MODEL,
+                    contents=text_to_embed,
                 )
-                repo.embedding = result['embedding']
-        except Exception as e:
-            print(f"Error generating embedding for {repo.name}: {e}")
+                repo.embedding = result.embeddings[0].values
+        except Exception:
+            logger.exception("Embedding generation failed for %s", repo.name)
 
         repo.save()

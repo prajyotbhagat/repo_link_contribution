@@ -48,9 +48,9 @@ class Command(BaseCommand):
             ))
         else:
             crawler = GitHubCrawlerService()
-            if not crawler.token:
+            if not crawler.auth.configured:
                 self.stdout.write(self.style.WARNING(
-                    "No GITHUB_TOKEN found. Rate limits will be restricted."
+                    "No GitHub App configuration found. Requests will be anonymous and cannot access organization installations."
                 ))
             if all_categories:
                 self.stdout.write(self.style.NOTICE(

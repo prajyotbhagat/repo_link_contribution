@@ -2,7 +2,10 @@ import os
 import re
 import nltk
 from nltk.tokenize import word_tokenize
-import google.generativeai as genai
+import logging
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 def analyze_readme_quality(readme_text):
     if not readme_text:
@@ -46,12 +49,12 @@ def extract_topics(readme_text):
         return []
         
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-1.5-flash')
+        from google import genai
+        client = genai.Client(api_key=api_key)
         prompt = "Extract up to 5 key technical topics or keywords from the following README snippet. Return only the topics separated by commas, no other text:\n\n" + readme_text[:3000]
-        response = model.generate_content(prompt)
+        response = client.models.generate_content(model=settings.GEMINI_MODEL, contents=prompt)
         topics = [t.strip().lower() for t in response.text.split(',') if t.strip()]
         return topics[:5]
-    except Exception as e:
-        print(f"Error extracting topics: {e}")
+    except Exception:
+        logger.exception("Topic extraction failed")
         return []

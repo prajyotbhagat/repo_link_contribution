@@ -1,4 +1,3 @@
-import os
 import time
 import requests
 import base64
@@ -10,6 +9,10 @@ from apps.repositories.models import Repository, Issue
 from apps.repositories.notifications import send_issue_notifications
 from apps.analytics.services import AnalyticsService
 from django.contrib.auth.models import User
+from .github_app import GitHubAppAuth
+import logging
+
+logger = logging.getLogger(__name__)
 
 # 10 categories, 50 repos each = 500 total
 CATEGORIES = [
@@ -29,12 +32,11 @@ class GitHubCrawlerService:
     BASE_URL = "https://api.github.com"
 
     def __init__(self):
-        self.token = os.getenv("GITHUB_TOKEN")
-        self.headers = {
-            "Accept": "application/vnd.github.v3+json",
-        }
-        if self.token:
-            self.headers["Authorization"] = f"token {self.token}"
+        self.auth = GitHubAppAuth()
+
+    @property
+    def headers(self):
+        return self.auth.headers()
 
     def fetch_top_repositories(self, min_stars=500, per_page=50):
         """Fetch top repos by stars (original single-query method)."""
@@ -45,9 +47,9 @@ class GitHubCrawlerService:
             "order": "desc",
             "per_page": per_page
         }
-        response = requests.get(url, headers=self.headers, params=params)
+        response = requests.get(url, headers=self.headers, params=params, timeout=20)
         if response.status_code != 200:
-            print(f"Failed to fetch repositories. Status: {response.status_code}")
+            logger.warning("Repository search failed", extra={"status": response.status_code})
             return []
 
         items = response.json().get("items", [])
@@ -57,11 +59,11 @@ class GitHubCrawlerService:
         """Fetch repos across all defined categories. Skips repos already in DB."""
         all_processed = 0
         for cat in CATEGORIES:
-            print(f"\n📂 Crawling category: {cat['label']} ...")
+            logger.info("Crawling category %s", cat['label'])
             items = self._search(cat["query"], per_page=per_category)
             processed = self._process_items(items)
             all_processed += len(processed)
-            print(f"   ✓ {len(processed)} repos processed (total so far: {all_processed})")
+            logger.info("Processed %d repositories; total=%d", len(processed), all_processed)
             # Respect GitHub rate limit: 10 requests/minute for search without token
             time.sleep(2)
         return all_processed
@@ -75,15 +77,16 @@ class GitHubCrawlerService:
             "order": "desc",
             "per_page": min(per_page, 100),
         }
-        response = requests.get(url, headers=self.headers, params=params)
+        response = requests.get(url, headers=self.headers, params=params, timeout=20)
         if response.status_code == 200:
             return response.json().get("items", [])
         elif response.status_code == 403:
-            print("  ⚠ Rate limited. Waiting 60s...")
-            time.sleep(60)
+            retry_after = min(int(response.headers.get("Retry-After", "60")), 60)
+            logger.warning("GitHub rate limited search; retrying in %ss", retry_after)
+            time.sleep(retry_after)
             return self._search(query, per_page)
         else:
-            print(f"  ✗ Search failed [{response.status_code}]: {query}")
+            logger.warning("GitHub search failed: status=%s", response.status_code)
             return []
 
     def _process_items(self, items):
@@ -101,7 +104,7 @@ class GitHubCrawlerService:
 
     def _fetch_readme(self, repo):
         url = f"{self.BASE_URL}/repos/{repo.full_name}/readme"
-        response = requests.get(url, headers=self.headers)
+        response = requests.get(url, headers=self.headers, timeout=20)
         if response.status_code == 200:
             data = response.json()
             content = data.get("content", "")
@@ -125,7 +128,7 @@ class GitHubCrawlerService:
             "direction": "desc",
             "per_page": 30,
         }
-        response = requests.get(url, headers=self.headers, params=params)
+        response = requests.get(url, headers=self.headers, params=params, timeout=20)
         if response.status_code != 200:
             return
 
@@ -156,9 +159,14 @@ class GitHubCrawlerService:
                 # we'll pass a placeholder and rely on the AI's general knowledge of the repository context
                 merged_code = "Code merged from an interconnected Pull Request."
 
-            # Generate AI summary and Learning Guide
-            ai_summary = summarize_issue(title, body)
-            ai_learning_guide = generate_learning_guide(title, body, state=state, merged_code=merged_code)
+            # Issue fields are durable AI caches. Never re-bill for an issue that
+            # was already summarized/guided on an earlier crawl.
+            existing = Issue.objects.filter(
+                repository=repo, github_issue_number=issue_data["number"]
+            ).only("ai_summary", "ai_learning_guide").first()
+            ai_summary = existing.ai_summary if existing and existing.ai_summary else summarize_issue(title, body)
+            ai_learning_guide = (existing.ai_learning_guide if existing and existing.ai_learning_guide
+                                 else generate_learning_guide(title, body, state=state, merged_code=merged_code))
 
             issue, created = Issue.objects.update_or_create(
                 repository=repo,
@@ -181,7 +189,7 @@ class GitHubCrawlerService:
     def _fetch_contributors_count(self, repo):
         url = f"{self.BASE_URL}/repos/{repo.full_name}/contributors"
         params = {"per_page": 1, "anon": "true"}
-        response = requests.get(url, headers=self.headers, params=params)
+        response = requests.get(url, headers=self.headers, params=params, timeout=20)
         if response.status_code == 200:
             link_header = response.headers.get("Link")
             if link_header:
@@ -198,13 +206,13 @@ class GitHubCrawlerService:
             "q": f'repo:{repo.full_name} label:"good first issue" is:open is:issue',
             "per_page": 1,
         }
-        response = requests.get(url, headers=self.headers, params=params)
+        response = requests.get(url, headers=self.headers, params=params, timeout=20)
         if response.status_code == 200:
             count = response.json().get("total_count", 0)
             repo.good_first_issues_count = count
             repo.save(update_fields=["good_first_issues_count"])
         elif response.status_code == 403:
-            print(f"  ⚠ Rate limited fetching GFI count for {repo.full_name}")
+            logger.warning("GitHub rate limited good-first-issue count for %s", repo.full_name)
 
     def _save_repository(self, item):
         last_commit_str = item.get("pushed_at") or item.get("updated_at")
@@ -233,7 +241,7 @@ class GitHubCrawlerService:
             }
         )
         status = "Created" if created else "Updated"
-        print(f"  {status}: {repo.full_name}")
+        logger.info("%s repository %s", status, repo.full_name)
         return repo
 
-    
+

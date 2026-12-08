@@ -13,7 +13,7 @@
      - *Popularity Score*: Logarithmic calculation of Stars and Forks.
      - *Maintenance Score*: Ratio of open issues to stars.
      - *Beginner Friendliness*: Analyzes the volume of "Good First Issues".
-2. **AI Issue Summaries (Powered by Gemini 1.5 Flash)**
+2. **AI Issue Summaries (Powered by Gemini 3.5 Flash-Lite)**
    - Distills long, complex GitHub issue threads into concise, readable 3-sentence summaries.
 3. **🎓 "Learn with Bugs" Guides (Powered by Llama-3 70B)**
    - Translates open issues into step-by-step educational tutorials for developers.
@@ -42,8 +42,8 @@ RepoRadar uses a modern decoupled architecture:
 
 ### AI & Asynchronous Processing
 - **Celery & Redis**: Background job processing and scheduled GitHub crawls.
-- **Google Generative AI (Gemini)**: Semantic text embeddings (`gemini-embedding-2`) and issue summaries (`gemini-flash-latest`).
-- **Groq API**: High-speed inference for Llama-3 70B educational guides.
+- **Google Gen AI SDK (Gemini)**: Semantic embeddings (`gemini-embedding-001`) and summaries (`gemini-3.5-flash-lite`).
+- **Groq API**: High-speed inference for GPT-OSS 120B educational guides.
 
 ### Infrastructure
 - **Docker & Docker Compose**: Full containerization for backend services.
@@ -82,13 +82,34 @@ Copy `.env.example` to `.env` in the root directory.
 | Variable | Description | Required |
 |----------|-------------|----------|
 | `DJANGO_SECRET_KEY` | Secret key for Django cryptographic signing | Yes |
-| `GITHUB_TOKEN` | Personal Access Token to bypass rate limits during crawls | Yes |
+| `GITHUB_APP_ID` | GitHub App ID | Yes for authenticated crawls |
+| `GITHUB_APP_INSTALLATION_ID` | Installation ID for the selected organization/account | Yes for authenticated crawls |
+| `GITHUB_APP_PRIVATE_KEY` | GitHub App PEM private key, held only in your secret manager | Yes for authenticated crawls |
 | `GROQ_API_KEY` | API Key for generating "Learn with Bugs" guides | Yes |
 | `GEMINI_API_KEY` | API Key for Summaries and Embeddings | Yes |
 | `DATABASE_URL` | PostgreSQL connection string (Production) | No (Defaults to SQLite) |
 | `REDIS_URL` | Redis broker URL | Yes (for Celery) |
 | `EMAIL_HOST_USER` | SMTP Username (e.g. Resend) | Yes (for Notifications)|
 | `EMAIL_HOST_PASSWORD` | SMTP Password / API Key | Yes |
+| `SENTRY_DSN` | Optional Sentry error-monitoring DSN | No |
+| `AI_CHAT_REQUESTS_PER_DAY` | Per-user daily paid-chat budget (default: 20) | No |
+
+Use [`.env.example`](.env.example) as the full configuration template. A GitHub
+App installation token is minted at runtime and expires after one hour; no
+personal access token is read or stored. Create the App with least-privilege
+**Metadata: read**, **Contents: read**, and **Issues: read** permissions, then
+install it only on repositories RepoRadar should crawl.
+
+## Operations and compliance
+
+- Summaries and guides are generated once per issue and cached for 30 days; AI
+  model IDs are environment-configurable for safe provider upgrades.
+- Error events are sent to Sentry only when `SENTRY_DSN` is configured; logs go
+  to stdout as structured application logs.
+- Review [GitHub API compliance](docs/github-api-compliance.md), the public
+  [privacy policy](/privacy/), and [terms](/terms/) before launch.
+- Configure SPF, DKIM, and DMARC before enabling production mail; see the
+  [deliverability checklist](docs/email-deliverability.md).
 
 ---
 

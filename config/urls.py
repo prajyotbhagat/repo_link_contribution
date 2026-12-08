@@ -32,10 +32,18 @@ def repository_detail(request, repo_id):
 def healthcheck(request):
     return JsonResponse({'ok': True})
 
+def privacy(request):
+    return render(request, 'privacy.html')
+
+def terms(request):
+    return render(request, 'terms.html')
+
 urlpatterns = [
     path('', frontend, name='frontend'),
     path('repos/<int:repo_id>/', repository_detail, name='repository-detail'),
     path('healthz/', healthcheck, name='healthcheck'),
+    path('privacy/', privacy, name='privacy'),
+    path('terms/', terms, name='terms'),
     path('admin/', admin.site.urls),
     path('api/', include('apps.repositories.urls')),
     path('api/auth/token/refresh/', TokenRefreshView.as_view(), name='token-refresh'),

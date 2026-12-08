@@ -1,8 +1,25 @@
 """
 AI summarizer for GitHub issues using Gemini API.
 """
+import hashlib
+import logging
 import os
-import google.generativeai as genai
+from django.conf import settings
+from django.core.cache import cache
+
+logger = logging.getLogger(__name__)
+
+
+def _cache_key(kind, *values):
+    digest = hashlib.sha256("\x1f".join(str(v) for v in values).encode()).hexdigest()
+    return f"ai:{kind}:{digest}"
+
+
+def _gemini_text(prompt):
+    from google import genai
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    response = client.models.generate_content(model=settings.GEMINI_MODEL, contents=prompt)
+    return response.text.strip()
 
 def summarize_issue(title: str, body: str, max_sentences: int = 3) -> str:
     """
@@ -23,14 +40,17 @@ def summarize_issue(title: str, body: str, max_sentences: int = 3) -> str:
     if not api_key:
         return title.strip()
 
+    key = _cache_key("summary", settings.GEMINI_MODEL, title, body)
+    cached = cache.get(key)
+    if cached:
+        return cached
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-flash-latest')
         prompt = f"Summarize the following GitHub issue in a maximum of {max_sentences} sentences. Focus on the core problem and any proposed solution. Do not use markdown.\n\nTitle: {title}\nBody:\n{body[:3000]}"
-        response = model.generate_content(prompt)
-        return response.text.strip()
-    except Exception as e:
-        print(f"Error summarizing issue: {e}")
+        result = _gemini_text(prompt)
+        cache.set(key, result, settings.AI_CACHE_TIMEOUT)
+        return result
+    except Exception:
+        logger.exception("Issue summary generation failed")
         return title.strip()
 
 
@@ -47,6 +67,10 @@ def generate_learning_guide(title: str, body: str, state: str = "open", merged_c
     if not api_key:
         return "AI Learning Guide is unavailable because GROQ_API_KEY is not set."
 
+    key = _cache_key("guide", settings.GROQ_MODEL, title, body, state, merged_code or "")
+    cached = cache.get(key)
+    if cached:
+        return cached
     try:
         from groq import Groq
         client = Groq(api_key=api_key)
@@ -77,9 +101,11 @@ def generate_learning_guide(title: str, body: str, state: str = "open", merged_c
                     "content": prompt,
                 }
             ],
-            model="llama-3.3-70b-versatile",
+            model=settings.GROQ_MODEL,
         )
-        return chat_completion.choices[0].message.content.strip()
-    except Exception as e:
-        print(f"Error generating learning guide: {e}")
+        result = chat_completion.choices[0].message.content.strip()
+        cache.set(key, result, settings.AI_CACHE_TIMEOUT)
+        return result
+    except Exception:
+        logger.exception("Learning-guide generation failed")
         return "Failed to generate learning guide."

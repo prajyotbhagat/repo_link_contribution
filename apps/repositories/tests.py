@@ -1,6 +1,9 @@
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import TestCase, override_settings
+from django.core.cache import cache
+
+from .limits import consume_daily_ai_request
 
 from apps.repositories.models import Issue, IssueNotification, Repository, RepositoryWatch
 from apps.repositories.notifications import send_issue_notifications
@@ -28,11 +31,19 @@ class AuthAndWatchApiTests(TestCase):
         self.assertEqual(register.status_code, 201)
         self.assertTrue(register.json()['authenticated'])
 
-        star = self.client.post(f'/api/repos/{self.repo.id}/star/')
+        star = self.client.post(
+            f'/api/repos/{self.repo.id}/star/',
+            HTTP_AUTHORIZATION=f"Bearer {register.json()['access']}",
+        )
         self.assertEqual(star.status_code, 200)
         self.assertTrue(RepositoryWatch.objects.filter(repository=self.repo).exists())
 
-        logout = self.client.post('/api/auth/logout/')
+        logout = self.client.post(
+            '/api/auth/logout/',
+            data='{ "refresh": "' + register.json()['refresh'] + '" }',
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f"Bearer {register.json()['access']}",
+        )
         self.assertEqual(logout.status_code, 200)
 
         login = self.client.post(
@@ -46,9 +57,11 @@ class AuthAndWatchApiTests(TestCase):
     def test_repo_serializer_marks_starred_for_authenticated_user(self):
         user = User.objects.create_user(username='user@example.com', email='user@example.com', password='secret123')
         RepositoryWatch.objects.create(user=user, repository=self.repo)
-        self.client.force_login(user)
-
-        response = self.client.get(f'/api/repos/{self.repo.id}/')
+        from rest_framework_simplejwt.tokens import RefreshToken
+        response = self.client.get(
+            f'/api/repos/{self.repo.id}/',
+            HTTP_AUTHORIZATION=f'Bearer {RefreshToken.for_user(user).access_token}',
+        )
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()['is_starred'])
 
@@ -108,3 +121,17 @@ class NotificationTests(TestCase):
         sent_count_again = send_issue_notifications(self.issue)
         self.assertEqual(sent_count_again, 0)
         self.assertEqual(IssueNotification.objects.count(), 1)
+
+
+@override_settings(
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
+    AI_CHAT_REQUESTS_PER_DAY=2,
+)
+class AiLimitTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_daily_budget_blocks_requests_after_limit(self):
+        self.assertTrue(consume_daily_ai_request(123))
+        self.assertTrue(consume_daily_ai_request(123))
+        self.assertFalse(consume_daily_ai_request(123))
