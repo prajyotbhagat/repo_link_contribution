@@ -80,7 +80,14 @@ def generate_learning_guide(title: str, body: str, state: str = "open", merged_c
                 f"You are a helpful senior developer mentoring a junior developer. "
                 f"The following GitHub issue was just posted. "
                 f"Create a step-by-step tutorial explaining how they could potentially solve this issue. "
-                f"Include code examples and explain the real-world concepts behind it.\n\n"
+                "Return ONLY valid JSON (no markdown fences) using this schema: "
+                '{"title":"","hook":"","difficulty":1,"est_hours":2,"read_minutes":8,'
+                '"you_will_learn":[""],"prerequisites":"","bug_in_plain_english":"",'
+                '"concepts":[{"name":"","explanation":"","analogy":""}],'
+                '"where_to_look":[{"search_hint":"","why":""}],'
+                '"steps":[{"title":"","what_to_do":"","why_it_works":"","hint_1":"","hint_2":"","code":"","language":"python"}],'
+                '"solution_outline":"","verify_your_fix":[""],"common_pitfalls":[""],"pr_checklist":[""]}. '
+                "Use at most three concepts and keep every field grounded in the issue; use empty arrays or strings when unknown.\n\n"
                 f"Title: {title}\nBody:\n{body[:3000]}"
             )
         else:

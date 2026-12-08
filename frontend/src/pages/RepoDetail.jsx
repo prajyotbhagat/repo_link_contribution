@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo, saveIssue, unsaveIssue, sendGuideFeedback, claimRepository } from '../api';
+import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo, saveIssue, unsaveIssue, claimRepository } from '../api';
 import { useAuth } from '../contexts/auth';
 import AuthPanel from '../components/AuthPanel';
 import ChatDrawer from '../components/ChatDrawer';
 import SiteFooter from '../components/SiteFooter';
+import LearnWithBugsGuide from '../components/LearnWithBugsGuide';
 
 function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n ?? 0); }
 
@@ -62,7 +63,6 @@ export default function RepoDetail() {
   };
   const save = async (issue) => { try { issue.is_saved ? await unsaveIssue(repo.id, issue.id) : await saveIssue(issue.id, 'saved'); setIssues(items => items.map(i => i.id === issue.id ? { ...i, is_saved: !issue.is_saved } : i)); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
   const track = async (issue) => { try { await saveIssue(issue.id, 'in_progress'); setAuthMsg({ text: 'Marked in progress in your tracker.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
-  const feedback = async (issue, helpful) => { try { await sendGuideFeedback(issue.id, helpful); setAuthMsg({ text: 'Thanks — your guide feedback was saved.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
   const claim = async () => { try { const r = await claimRepository(repo.id); setAuthMsg({ text: `Maintainer claim: ${r.status}.`, type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
 
 
@@ -154,7 +154,7 @@ export default function RepoDetail() {
                   </div>
                   <div className="issue-actions"><span className={`difficulty difficulty-${issue.difficulty_label?.toLowerCase()}`}>{issue.difficulty_label}</span><button onClick={() => save(issue)}>{issue.is_saved ? 'Saved' : 'Save issue'}</button><button onClick={() => track(issue)}>Track contribution</button></div>
                   {issue.ai_summary && <div className="summary">{issue.ai_summary}</div>}
-                  {issue.ai_learning_guide && <><details className="issue-guide"><summary>View AI learning guide</summary><div>{issue.ai_learning_guide}</div></details><div className="guide-feedback"><span>Was this guide useful?</span><button onClick={() => feedback(issue, true)}>👍 Yes</button><button onClick={() => feedback(issue, false)}>👎 No</button></div></>}
+                  {issue.ai_learning_guide && <LearnWithBugsGuide issue={issue} guide={issue.ai_learning_guide} onRegenerate={() => openChat(issue)} />}
                 </article>
               ))}
             </div>
