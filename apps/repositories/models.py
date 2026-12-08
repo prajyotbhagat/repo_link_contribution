@@ -48,12 +48,65 @@ class Issue(models.Model):
     is_good_first_issue = models.BooleanField(default=False)
     ai_summary = models.TextField(blank=True, null=True)
     ai_learning_guide = models.TextField(blank=True, null=True)
+    embedding = models.JSONField(null=True, blank=True)
 
     class Meta:
         unique_together = ('repository', 'github_issue_number')
 
     def __str__(self):
         return f"{self.repository.name} - {self.title}"
+
+
+class UserProfile(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile')
+    skills = models.JSONField(default=list, blank=True)
+    bio = models.TextField(blank=True)
+    embedding = models.JSONField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class SavedIssue(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='saved_issues')
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name='saves')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('user', 'issue')
+
+
+class Contribution(models.Model):
+    STATUS_CHOICES = [('planned', 'Planned'), ('in_progress', 'In progress'), ('submitted', 'Submitted'), ('merged', 'Merged'), ('abandoned', 'Abandoned')]
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='contributions')
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name='contributions')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='planned')
+    note = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('user', 'issue')
+
+
+class RepositoryClaim(models.Model):
+    STATUS_CHOICES = [('pending', 'Pending review'), ('approved', 'Approved'), ('rejected', 'Rejected')]
+    repository = models.ForeignKey(Repository, on_delete=models.CASCADE, related_name='claims')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='repository_claims')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        unique_together = ('repository', 'user')
+
+
+class GuideFeedback(models.Model):
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name='guide_feedback')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='guide_feedback')
+    helpful = models.BooleanField()
+    comment = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('issue', 'user')
 
 
 class RepositoryWatch(models.Model):

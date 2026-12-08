@@ -12,9 +12,11 @@ from django.utils.decorators import method_decorator
 import logging
 from django.conf import settings
 
-from .models import Repository, RepositoryWatch, Issue, BeginnerChatSession, ChatMessage
-from .serializers import RepositorySerializer
+from .models import (Repository, RepositoryWatch, Issue, BeginnerChatSession, ChatMessage,
+                     UserProfile, SavedIssue, Contribution, RepositoryClaim, GuideFeedback)
+from .serializers import RepositorySerializer, IssueSerializer
 from .limits import consume_daily_ai_request
+from .matching import embed_text, lexical_score, issue_difficulty, cosine_similarity as embedding_similarity
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +222,128 @@ class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
             'deleted': bool(deleted),
             'repository_id': repo.id,
         })
+
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def save_issue(self, request, pk=None):
+        issue = Issue.objects.filter(repository_id=pk, id=request.data.get('issue_id')).first()
+        if not issue:
+            return Response({'detail': 'Issue not found.'}, status=status.HTTP_404_NOT_FOUND)
+        saved, created = SavedIssue.objects.get_or_create(user=request.user, issue=issue)
+        return Response({'saved': True, 'created': created, 'issue_id': issue.id})
+
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def unsave_issue(self, request, pk=None):
+        deleted, _ = SavedIssue.objects.filter(user=request.user, issue_id=request.data.get('issue_id'), issue__repository_id=pk).delete()
+        return Response({'saved': False, 'deleted': bool(deleted)})
+
+
+class ProfileView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        profile, _ = UserProfile.objects.get_or_create(user=request.user)
+        return Response({'email': request.user.email, 'skills': profile.skills, 'bio': profile.bio})
+
+    def patch(self, request):
+        skills = request.data.get('skills', [])
+        if not isinstance(skills, list) or any(not isinstance(x, str) for x in skills):
+            return Response({'detail': 'skills must be an array of strings.'}, status=status.HTTP_400_BAD_REQUEST)
+        profile, _ = UserProfile.objects.get_or_create(user=request.user)
+        profile.skills = [x.strip()[:64] for x in skills if x.strip()][:20]
+        profile.bio = (request.data.get('bio', profile.bio) or '')[:1000]
+        profile.embedding = embed_text('Skills: ' + ', '.join(profile.skills) + '. ' + profile.bio)
+        profile.save()
+        return Response({'email': request.user.email, 'skills': profile.skills, 'bio': profile.bio})
+
+
+class IssueMatchesView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        profile, _ = UserProfile.objects.get_or_create(user=request.user)
+        issues = Issue.objects.select_related('repository').filter(state='open').order_by('-created_at')[:300]
+        matches = []
+        for issue in issues:
+            score = embedding_similarity(profile.embedding, issue.embedding) if profile.embedding and issue.embedding else lexical_score(profile.skills, issue)
+            if score > 0:
+                matches.append((score, issue))
+        matches.sort(key=lambda item: item[0], reverse=True)
+        data = IssueSerializer([i for _, i in matches[:50]], many=True, context={'request': request}).data
+        for row, (score, _) in zip(data, matches): row['match_score'] = round(score * 100)
+        return Response({'matches': data, 'uses_embeddings': bool(profile.embedding)})
+
+
+class ContributionsView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        items = Contribution.objects.filter(user=request.user).select_related('issue__repository').order_by('-updated_at')
+        return Response({'contributions': [{'id': x.id, 'status': x.status, 'note': x.note, 'updated_at': x.updated_at, 'issue': IssueSerializer(x.issue, context={'request': request}).data} for x in items]})
+
+    def post(self, request):
+        issue = Issue.objects.filter(id=request.data.get('issue_id')).first()
+        if not issue: return Response({'detail': 'Issue not found.'}, status=404)
+        item, _ = Contribution.objects.update_or_create(user=request.user, issue=issue, defaults={'status': request.data.get('status', 'planned'), 'note': (request.data.get('note') or '')[:1000]})
+        return Response({'id': item.id, 'status': item.status}, status=status.HTTP_201_CREATED)
+
+    def patch(self, request, contribution_id):
+        item = Contribution.objects.filter(id=contribution_id, user=request.user).first()
+        if not item: return Response({'detail': 'Contribution not found.'}, status=404)
+        if request.data.get('status') in dict(Contribution.STATUS_CHOICES): item.status = request.data['status']
+        if 'note' in request.data: item.note = (request.data['note'] or '')[:1000]
+        item.save(); return Response({'id': item.id, 'status': item.status})
+
+
+class GuideFeedbackView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, issue_id):
+        if not isinstance(request.data.get('helpful'), bool): return Response({'detail': 'helpful must be boolean.'}, status=400)
+        feedback, _ = GuideFeedback.objects.update_or_create(issue_id=issue_id, user=request.user, defaults={'helpful': request.data['helpful'], 'comment': (request.data.get('comment') or '')[:1000]})
+        return Response({'helpful': feedback.helpful})
+
+
+def approved_claim(user, repo_id):
+    return user.is_staff or RepositoryClaim.objects.filter(user=user, repository_id=repo_id, status='approved').exists()
+
+
+class MaintainerClaimView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    def post(self, request):
+        repo = Repository.objects.filter(id=request.data.get('repository_id')).first()
+        if not repo: return Response({'detail': 'Repository not found.'}, status=404)
+        claim, created = RepositoryClaim.objects.get_or_create(repository=repo, user=request.user)
+        if request.user.is_staff and claim.status != 'approved': claim.status = 'approved'; claim.save(update_fields=['status'])
+        return Response({'repository_id': repo.id, 'status': claim.status, 'created': created}, status=201 if created else 200)
+
+
+class MaintainerDashboardView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    def get(self, request):
+        claims = RepositoryClaim.objects.filter(user=request.user).select_related('repository')
+        return Response({'repositories': [{'id': c.repository_id, 'full_name': c.repository.full_name, 'status': c.status,
+          'issues': IssueSerializer(c.repository.issues.all().order_by('-created_at')[:30], many=True, context={'request': request}).data if c.status == 'approved' or request.user.is_staff else []} for c in claims]})
+
+
+class MaintainerStatsView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    def get(self, request, repo_id):
+        if not approved_claim(request.user, repo_id): return Response({'detail': 'Approved maintainer claim required.'}, status=403)
+        repo = Repository.objects.get(id=repo_id)
+        feedback = GuideFeedback.objects.filter(issue__repository=repo)
+        return Response({'watchers': repo.watches.count(), 'saved_issues': SavedIssue.objects.filter(issue__repository=repo).count(), 'contributions': Contribution.objects.filter(issue__repository=repo).count(), 'guides': repo.issues.exclude(ai_learning_guide__isnull=True).count(), 'helpful_feedback': feedback.filter(helpful=True).count(), 'unhelpful_feedback': feedback.filter(helpful=False).count()})
+
+
+class MaintainerGuideView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    def patch(self, request, issue_id):
+        issue = Issue.objects.select_related('repository').filter(id=issue_id).first()
+        if not issue: return Response({'detail': 'Issue not found.'}, status=404)
+        if not approved_claim(request.user, issue.repository_id): return Response({'detail': 'Approved maintainer claim required.'}, status=403)
+        guide = (request.data.get('guide') or '').strip()
+        if not guide: return Response({'detail': 'Guide cannot be blank.'}, status=400)
+        issue.ai_learning_guide = guide[:12000]; issue.save(update_fields=['ai_learning_guide'])
+        return Response(IssueSerializer(issue, context={'request': request}).data)
 
 
 class ChatStartView(APIView):

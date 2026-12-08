@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo } from '../api';
+import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo, saveIssue, unsaveIssue, trackContribution, sendGuideFeedback, claimRepository } from '../api';
 import { useAuth } from '../contexts/auth';
 import AuthPanel from '../components/AuthPanel';
 import ChatDrawer from '../components/ChatDrawer';
@@ -60,6 +60,10 @@ export default function RepoDetail() {
     if (!user) { setAuthMsg({ text: 'Please login first to use the Beginner Guide.', type: 'error' }); return; }
     setChatIssue(issue);
   };
+  const save = async (issue) => { try { issue.is_saved ? await unsaveIssue(repo.id, issue.id) : await saveIssue(repo.id, issue.id); setIssues(items => items.map(i => i.id === issue.id ? { ...i, is_saved: !issue.is_saved } : i)); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
+  const track = async (issue) => { try { await trackContribution({ issue_id: issue.id, status: 'planned' }); setAuthMsg({ text: 'Added to your contribution tracker.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
+  const feedback = async (issue, helpful) => { try { await sendGuideFeedback(issue.id, helpful); setAuthMsg({ text: 'Thanks — your guide feedback was saved.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
+  const claim = async () => { try { const r = await claimRepository(repo.id); setAuthMsg({ text: `Maintainer claim: ${r.status}.`, type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
 
 
 
@@ -107,6 +111,7 @@ export default function RepoDetail() {
               </button>
               <a className="btn btn-sm btn-outline" href={repo.repo_url} target="_blank" rel="noopener noreferrer"
                 style={{ textDecoration: 'none', whiteSpace: 'nowrap', marginLeft: '0.5rem' }}>Open on GitHub</a>
+              {user && <button className="btn btn-sm btn-outline" onClick={claim}>Claim maintainer access</button>}
             </div>
             <div className="meta-row" style={{ marginTop: '1rem' }}>
               {repo.language && <span className="pill">⚙ {repo.language}</span>}
@@ -147,7 +152,9 @@ export default function RepoDetail() {
                       return <span key={label} className={`label-chip ${cls}`}>{label}</span>;
                     })}
                   </div>
+                  <div className="issue-actions"><span className={`difficulty difficulty-${issue.difficulty_label?.toLowerCase()}`}>{issue.difficulty_label}</span><button onClick={() => save(issue)}>{issue.is_saved ? 'Saved' : 'Save issue'}</button><button onClick={() => track(issue)}>Track contribution</button></div>
                   {issue.ai_summary && <div className="summary">{issue.ai_summary}</div>}
+                  {issue.ai_learning_guide && <><details className="issue-guide"><summary>View AI learning guide</summary><div>{issue.ai_learning_guide}</div></details><div className="guide-feedback"><span>Was this guide useful?</span><button onClick={() => feedback(issue, true)}>👍 Yes</button><button onClick={() => feedback(issue, false)}>👎 No</button></div></>}
                 </article>
               ))}
             </div>

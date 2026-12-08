@@ -2,10 +2,12 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import TestCase, override_settings
 from django.core.cache import cache
+from rest_framework_simplejwt.tokens import RefreshToken
+from unittest.mock import patch
 
 from .limits import consume_daily_ai_request
 
-from apps.repositories.models import Issue, IssueNotification, Repository, RepositoryWatch
+from apps.repositories.models import Issue, IssueNotification, Repository, RepositoryWatch, Contribution, GuideFeedback, RepositoryClaim
 from apps.repositories.notifications import send_issue_notifications
 
 
@@ -135,3 +137,31 @@ class AiLimitTests(TestCase):
         self.assertTrue(consume_daily_ai_request(123))
         self.assertTrue(consume_daily_ai_request(123))
         self.assertFalse(consume_daily_ai_request(123))
+
+
+class ContributionFeatureTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='feature@example.com', email='feature@example.com', password='secret123')
+        self.repo = Repository.objects.create(github_id=808, name='demo', owner='octocat', full_name='octocat/demo', repo_url='https://github.com/octocat/demo')
+        self.issue = Issue.objects.create(repository=self.repo, github_issue_number=8, title='Add tests', body='Python testing work', issue_url='https://github.com/octocat/demo/issues/8', difficulty_score=30)
+        self.auth = {'HTTP_AUTHORIZATION': f'Bearer {RefreshToken.for_user(self.user).access_token}'}
+
+    @patch('apps.repositories.views.embed_text', return_value=None)
+    def test_profile_contribution_and_feedback(self, _embed_text):
+        profile = self.client.patch('/api/profile/', data='{"skills":["Python","testing"]}', content_type='application/json', **self.auth)
+        self.assertEqual(profile.status_code, 200)
+        created = self.client.post('/api/contributions/', data=f'{{"issue_id":{self.issue.id},"status":"in_progress"}}', content_type='application/json', **self.auth)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(Contribution.objects.get().status, 'in_progress')
+        feedback = self.client.post(f'/api/issues/{self.issue.id}/feedback/', data='{"helpful":true}', content_type='application/json', **self.auth)
+        self.assertEqual(feedback.status_code, 200)
+        self.assertTrue(GuideFeedback.objects.get().helpful)
+
+    def test_only_approved_claim_can_edit_guide(self):
+        claim = RepositoryClaim.objects.create(repository=self.repo, user=self.user)
+        denied = self.client.patch(f'/api/maintainer/issues/{self.issue.id}/guide/', data='{"guide":"Edited"}', content_type='application/json', **self.auth)
+        self.assertEqual(denied.status_code, 403)
+        claim.status = 'approved'; claim.save()
+        allowed = self.client.patch(f'/api/maintainer/issues/{self.issue.id}/guide/', data='{"guide":"Edited"}', content_type='application/json', **self.auth)
+        self.assertEqual(allowed.status_code, 200)
+        self.issue.refresh_from_db(); self.assertEqual(self.issue.ai_learning_guide, 'Edited')

@@ -5,6 +5,7 @@ import AuthPanel from '../components/AuthPanel';
 import GlassSelect from '../components/GlassSelect';
 import { useAuth } from '../contexts/auth';
 import SiteFooter from '../components/SiteFooter';
+import { Link } from 'react-router-dom';
 
 function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n ?? 0); }
 function pct(v) { return Math.min(100, Math.max(0, v || 0)).toFixed(1); }
@@ -206,6 +207,8 @@ export default function Dashboard() {
             <button className="nav-pill-btn" onClick={resetFilters}>Top Repos</button>
           </div>
           <AuthPanel authMsg={authMsg} setAuthMsg={setAuthMsg} />
+          {user && <Link className="nav-pill-btn" to="/workspace">My workspace</Link>}
+          {user && <Link className="nav-pill-btn" to="/maintainer">Maintainer</Link>}
         </div>
       </nav>
 

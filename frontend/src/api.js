@@ -56,7 +56,7 @@ async function refreshAccessToken() {
   }
 }
 
-async function apiFetch(path, options = {}) {
+export async function apiFetch(path, options = {}) {
   const isAuthEndpoint = path.startsWith('/auth/login/') || path.startsWith('/auth/register/');
   const { access } = getTokens();
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
@@ -127,6 +127,19 @@ export const startChat = (issue_id) =>
 
 export const sendChatMessage = (session_id, message) =>
   apiFetch(`/chat/${session_id}/message/`, { method: 'POST', body: JSON.stringify({ message }) });
+
+export const fetchProfile = () => apiFetch('/profile/');
+export const updateProfile = (data) => apiFetch('/profile/', { method: 'PATCH', body: JSON.stringify(data) });
+export const fetchIssueMatches = () => apiFetch('/matches/issues/');
+export const fetchContributions = () => apiFetch('/contributions/');
+export const trackContribution = (data) => apiFetch('/contributions/', { method: 'POST', body: JSON.stringify(data) });
+export const updateContribution = (id, data) => apiFetch(`/contributions/${id}/`, { method: 'PATCH', body: JSON.stringify(data) });
+export const saveIssue = (repoId, issueId) => apiFetch(`/repos/${repoId}/save_issue/`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) });
+export const unsaveIssue = (repoId, issueId) => apiFetch(`/repos/${repoId}/unsave_issue/`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) });
+export const sendGuideFeedback = (issueId, helpful) => apiFetch(`/issues/${issueId}/feedback/`, { method: 'POST', body: JSON.stringify({ helpful }) });
+export const claimRepository = (repository_id) => apiFetch('/maintainer/claim/', { method: 'POST', body: JSON.stringify({ repository_id }) });
+export const fetchMaintainerStats = (repoId) => apiFetch(`/maintainer/repositories/${repoId}/stats/`);
+export const updateGuide = (issueId, guide) => apiFetch(`/maintainer/issues/${issueId}/guide/`, { method: 'PATCH', body: JSON.stringify({ guide }) });
 
 export const ingestRepoAgent = (repo_id) =>
   apiFetch(`/repos/${repo_id}/agent/ingest/`, { method: 'POST' });

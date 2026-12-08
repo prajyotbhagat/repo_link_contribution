@@ -531,6 +531,15 @@ main { max-width: 1200px; margin: 0 auto; padding: 1.5rem 2rem 3rem; position: r
 .legal-page h1 { margin: .65rem 0 2rem; color: var(--text); font-size: clamp(2rem, 5vw, 3rem); }
 .legal-page h2 { color: var(--text); font-size: 1.05rem; margin: 1.75rem 0 .35rem; }
 .legal-eyebrow { color: var(--uv-bright); font-size: .72rem; letter-spacing: .1em; margin-top: 2rem; }
+.workspace { max-width: 980px; }
+.workspace h1 { color: var(--text); margin: 1.5rem 0; }
+.workspace-card { background: var(--glass-bg); border: 1px solid var(--glass-border); border-radius: 18px; padding: 1.25rem; margin: 1rem 0; }
+.workspace-card h2 { color: var(--text); font-size: 1.05rem; margin-bottom: .35rem; }.workspace-card p { color: var(--muted); margin-bottom: .8rem; }
+.workspace-card input, .workspace-card textarea, .workspace-card select, .workspace-row select { background: rgba(0,0,0,.2); border: 1px solid var(--glass-border); border-radius: 8px; color: var(--text); padding: .65rem; font: inherit; }.workspace-card input, .workspace-card textarea { width: 100%; margin-bottom: .6rem; }.workspace-card textarea { min-height: 70px; }
+.workspace-row { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: .8rem 0; border-top: 1px solid var(--glass-border); }.workspace-row strong, .workspace-row span { display: block; }.workspace-row span { color: var(--muted); font-size: .8rem; margin-top: .2rem; }.workspace-message { color: #86efac; }
+.issue-actions, .guide-feedback { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: .65rem 0; }.issue-actions button, .guide-feedback button { border: 1px solid var(--glass-border); background: transparent; color: var(--pearl-secondary); border-radius: 7px; padding: .28rem .5rem; cursor: pointer; font: inherit; font-size: .72rem; }.issue-actions button:hover, .guide-feedback button:hover { border-color: var(--uv-bright); color: var(--uv-bright); }.difficulty { font-size: .7rem; font-weight: 700; }.difficulty-beginner { color: #86efac; }.difficulty-intermediate { color: #fcd34d; }.difficulty-advanced { color: #fca5a5; }.guide-feedback { color: var(--muted); font-size: .75rem; }
+.issue-guide { margin: .7rem 0; color: var(--pearl-secondary); font-size: .85rem; line-height: 1.65; }.issue-guide summary { color: var(--uv-bright); cursor: pointer; font-weight: 600; }.issue-guide div { white-space: pre-wrap; border-left: 2px solid var(--uv-border); margin: .65rem 0 0; padding-left: .75rem; }
+.stats-mini { display: flex; flex-wrap: wrap; gap: .75rem; color: var(--muted); font-size: .78rem; margin: .8rem 0; }.stats-mini b { color: var(--text); }.guide-editor { border-top: 1px solid var(--glass-border); padding: 1rem 0; color: var(--text); }.guide-editor textarea { width: 100%; min-height: 130px; margin: .6rem 0; background: rgba(0,0,0,.2); border: 1px solid var(--glass-border); border-radius: 8px; color: var(--text); padding: .6rem; font: inherit; }
 
 /* ─── RESPONSIVE ─── */
 @media (max-width: 1080px) {
