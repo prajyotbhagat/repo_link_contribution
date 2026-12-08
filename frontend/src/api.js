@@ -140,6 +140,7 @@ export const unsaveIssue = (repoId, issueId) => apiFetch(`/repos/${repoId}/unsav
 export const updateSavedIssue = (savedId, data) => apiFetch(`/saved-issues/${savedId}/`, { method: 'PATCH', body: JSON.stringify(data) });
 export const fetchSavedIssues = () => apiFetch('/saved-issues/');
 export const sendIssueFeedback = (issueId, kind) => apiFetch(`/issues/${issueId}/feedback-kind/`, { method: 'POST', body: JSON.stringify({ kind }) });
+export const fetchStructuredGuide = (issueId, force = false) => apiFetch(`/issues/${issueId}/structured-guide/${force ? '?force=1' : ''}`);
 export const sendGuideFeedback = (issueId, helpful) => apiFetch(`/issues/${issueId}/feedback/`, { method: 'POST', body: JSON.stringify({ helpful }) });
 export const claimRepository = (repository_id) => apiFetch('/maintainer/claim/', { method: 'POST', body: JSON.stringify({ repository_id }) });
 export const fetchMaintainerStats = (repoId) => apiFetch(`/maintainer/repositories/${repoId}/stats/`);

@@ -4,6 +4,7 @@ from django.test import TestCase, override_settings
 from django.core.cache import cache
 from rest_framework_simplejwt.tokens import RefreshToken
 from pathlib import Path
+from unittest.mock import patch
 
 from .limits import consume_daily_ai_request
 
@@ -197,3 +198,33 @@ class MatchingHeuristicTests(TestCase):
         response = self.client.get('/api/matches/', HTTP_AUTHORIZATION=f'Bearer {RefreshToken.for_user(user).access_token}')
         self.assertEqual(response.status_code, 200)
         self.assertTrue(any(row['issue']['id'] == issue.id for row in response.json()['results']))
+
+
+class StructuredGuideApiTests(TestCase):
+    def setUp(self):
+        self.repo = Repository.objects.create(github_id=911, name='structured', owner='octocat', full_name='octocat/structured', repo_url='https://github.com/octocat/structured')
+        self.issue = Issue.objects.create(repository=self.repo, github_issue_number=1, title='Handle empty parser input', body='Steps to reproduce: pass an empty parser input and observe the exception. Add a guard clause and regression test.', issue_url='https://github.com/octocat/structured/issues/1')
+        self.guide = {
+            'title': 'Handle empty parser input', 'hook': 'Trace one safe fix.', 'bug_in_plain_english': 'Empty input reaches the parser.',
+            'you_will_learn': ['Guard clauses'], 'concepts': [{'name': 'Guards', 'explanation': 'Return early.', 'analogy': 'A gate.'}],
+            'where_to_look': [{'search_hint': 'parse(', 'why': 'This is the boundary.'}],
+            'steps': [{'title': 'Add a guard', 'what_to_do': 'Check input.', 'why_it_works': 'It stops invalid parsing.'}],
+        }
+
+    @patch('apps.analytics.summarizer.generate_structured_learning_guide')
+    def test_legacy_only_issue_generates_structured_guide_lazily(self, generate):
+        generate.return_value = self.guide
+        response = self.client.get(f'/api/issues/{self.issue.id}/structured-guide/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['guide_structured']['title'], self.guide['title'])
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.guide_structured, self.guide)
+
+    @patch('apps.analytics.summarizer.generate_structured_learning_guide')
+    def test_invalid_or_truncated_structured_guide_returns_friendly_error(self, generate):
+        self.issue.guide_structured = {'title': 'Partial response'}
+        self.issue.save(update_fields=['guide_structured'])
+        generate.return_value = None
+        response = self.client.get(f'/api/issues/{self.issue.id}/structured-guide/')
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('could not be generated', response.json()['detail'])

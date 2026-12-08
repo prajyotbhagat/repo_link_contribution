@@ -111,13 +111,25 @@ def generate_learning_guide(title: str, body: str, state: str = "open", merged_c
         return "Failed to generate learning guide."
 
 
+def is_valid_structured_learning_guide(guide) -> bool:
+    """Reject partial/corrupt responses before they reach the web guide view."""
+    if not isinstance(guide, dict):
+        return False
+    required_text = ('title', 'hook', 'bug_in_plain_english')
+    required_lists = ('you_will_learn', 'concepts', 'where_to_look', 'steps')
+    return (
+        all(isinstance(guide.get(key), str) and guide[key].strip() for key in required_text)
+        and all(isinstance(guide.get(key), list) and guide[key] for key in required_lists)
+    )
+
+
 def generate_structured_learning_guide(title: str, body: str, difficulty: int = 2, est_hours: int = 2) -> dict | None:
     """Generate the web-only structured guide; legacy Markdown remains unchanged."""
     if not body or len(body.strip()) < 50 or not os.environ.get("GROQ_API_KEY"):
         return None
     key = _cache_key("structured-guide", settings.GROQ_MODEL, title, body, difficulty, est_hours)
     cached = cache.get(key)
-    if cached:
+    if is_valid_structured_learning_guide(cached):
         return cached
     schema = '{"title":"","hook":"","difficulty":1,"est_hours":2,"read_minutes":8,"you_will_learn":[""],"prerequisites":"","bug_in_plain_english":"","concepts":[{"name":"","explanation":"","analogy":""}],"where_to_look":[{"search_hint":"","why":""}],"steps":[{"title":"","what_to_do":"","why_it_works":"","hint_1":"","hint_2":"","code":"","language":"python"}],"solution_outline":"","verify_your_fix":[""],"common_pitfalls":[""],"pr_checklist":[""]}'
     prompt = (
@@ -132,7 +144,7 @@ def generate_structured_learning_guide(title: str, body: str, difficulty: int = 
             messages=[{"role": "user", "content": prompt}], model=settings.GROQ_MODEL,
         )
         result = json.loads(response.choices[0].message.content.strip())
-        if not isinstance(result, dict):
+        if not is_valid_structured_learning_guide(result):
             return None
         cache.set(key, result, settings.AI_CACHE_TIMEOUT)
         return result

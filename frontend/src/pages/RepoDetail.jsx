@@ -3,7 +3,6 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { fetchRepo, fetchRecentIssues, starRepo, unstarRepo, saveIssue, unsaveIssue, claimRepository } from '../api';
 import { useAuth } from '../contexts/auth';
 import AuthPanel from '../components/AuthPanel';
-import ChatDrawer from '../components/ChatDrawer';
 import SiteFooter from '../components/SiteFooter';
 import LearnWithBugsGuide from '../components/LearnWithBugsGuide';
 
@@ -24,7 +23,6 @@ export default function RepoDetail() {
   const [issues, setIssues] = useState([]);
   const [loading, setLoading] = useState(true);
   const [authMsg, setAuthMsg] = useState({ text: '', type: '' });
-  const [chatIssue, setChatIssue] = useState(null);
   const [openGuideIds, setOpenGuideIds] = useState(() => new Set());
   const [mountedGuideIds, setMountedGuideIds] = useState(() => new Set());
   const issueCardRefs = useRef({});
@@ -60,10 +58,6 @@ export default function RepoDetail() {
     } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); }
   };
 
-  const openChat = (issue) => {
-    if (!user) { setAuthMsg({ text: 'Please login first to use the Beginner Guide.', type: 'error' }); return; }
-    setChatIssue(issue);
-  };
   const save = async (issue) => { try { issue.is_saved ? await unsaveIssue(repo.id, issue.id) : await saveIssue(issue.id, 'saved'); setIssues(items => items.map(i => i.id === issue.id ? { ...i, is_saved: !issue.is_saved } : i)); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
   const track = async (issue) => { try { await saveIssue(issue.id, 'in_progress'); setAuthMsg({ text: 'Marked in progress in your tracker.', type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
   const claim = async () => { try { const r = await claimRepository(repo.id); setAuthMsg({ text: `Maintainer claim: ${r.status}.`, type: 'success' }); } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); } };
@@ -182,7 +176,7 @@ export default function RepoDetail() {
                   </div>
                   <div className="issue-actions"><span className={`difficulty difficulty-${issue.difficulty_label?.toLowerCase()}`}>{issue.difficulty_label}</span><button onClick={() => save(issue)}>{issue.is_saved ? 'Saved' : 'Save issue'}</button><button onClick={() => track(issue)}>Track contribution</button></div>
                   {issue.ai_summary && <div className="summary">{issue.ai_summary}</div>}
-                  {mountedGuideIds.has(issue.id) && <div id={`guide-${issue.id}`} className={`issue-guide-panel ${openGuideIds.has(issue.id) ? 'is-open' : ''}`} aria-hidden={!openGuideIds.has(issue.id)}><div className="issue-guide-panel-inner"><LearnWithBugsGuide issue={issue} guide={issue.ai_learning_guide} onRegenerate={() => openChat(issue)} onCollapse={() => collapseGuide(issue.id)} /></div></div>}
+                  {mountedGuideIds.has(issue.id) && <div id={`guide-${issue.id}`} className={`issue-guide-panel ${openGuideIds.has(issue.id) ? 'is-open' : ''}`} aria-hidden={!openGuideIds.has(issue.id)}><div className="issue-guide-panel-inner"><LearnWithBugsGuide issue={issue} structuredGuide={issue.guide_structured} onCollapse={() => collapseGuide(issue.id)} /></div></div>}
                 </article>
               ))}
             </div>
@@ -190,7 +184,6 @@ export default function RepoDetail() {
         </section>
       </main>
       <SiteFooter />
-      {chatIssue && <ChatDrawer issue={chatIssue} onClose={() => setChatIssue(null)} />}
     </div>
   );
 }

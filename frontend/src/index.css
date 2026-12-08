@@ -606,3 +606,10 @@ body { background: var(--bg); color: var(--text); }
 .issue-guide-panel-inner { min-height: 0; overflow: hidden; }
 .collapse-guide-button { border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; color: var(--muted); background: transparent; font: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .issue-guide-panel { transition: none; } }
+
+/* A guide in a Recent Issues card is deliberately a single, contained column. */
+.issue-card .issue-card-guide-layout { display: block; width: 100%; max-width: none; margin: 28px 0 0; padding: 0; }
+.issue-card .issue-card-guide-layout .learn-guide { width: 100%; max-width: none; }
+.issue-card .issue-card-guide-layout .guide-toc { display: none; }
+.issue-card .issue-card-guide-layout .guide-code { max-width: 100%; overflow: hidden; }
+.issue-card .issue-card-guide-layout .guide-code pre { max-width: 100%; overflow-x: auto; }

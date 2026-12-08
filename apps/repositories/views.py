@@ -333,17 +333,21 @@ class IssueFeedbackKindView(APIView):
 
 class StructuredGuideView(APIView):
     """Lazy web-only guide generation. Notification email code never calls this."""
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.AllowAny]
 
     def get(self, request, issue_id):
         issue = Issue.objects.filter(id=issue_id).first()
         if not issue:
             return Response({'detail': 'Issue not found.'}, status=404)
-        if issue.guide_structured is None:
-            from apps.analytics.summarizer import generate_structured_learning_guide
-            issue.guide_structured = generate_structured_learning_guide(
+        from apps.analytics.summarizer import generate_structured_learning_guide, is_valid_structured_learning_guide
+        force = request.query_params.get('force') in ('1', 'true', 'True')
+        if force or not is_valid_structured_learning_guide(issue.guide_structured):
+            guide = generate_structured_learning_guide(
                 issue.title, issue.body or '', issue.difficulty, issue.est_hours
             )
+            if not is_valid_structured_learning_guide(guide):
+                return Response({'detail': 'The guide could not be generated. Please try again.'}, status=503)
+            issue.guide_structured = guide
             issue.save(update_fields=['guide_structured'])
         return Response({'guide_structured': issue.guide_structured})
 
