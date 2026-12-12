@@ -268,6 +268,11 @@ CACHES = {
 GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')
 GEMINI_EMBEDDING_MODEL = os.getenv('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001')
 GROQ_MODEL = os.getenv('GROQ_MODEL', 'openai/gpt-oss-120b')
+# Keep generation settings explicit: they are part of the effective request and
+# must therefore participate in AI response cache keys.
+GEMINI_SUMMARY_TEMPERATURE = float(os.getenv('GEMINI_SUMMARY_TEMPERATURE', '0.2'))
+GROQ_LEARNING_GUIDE_TEMPERATURE = float(os.getenv('GROQ_LEARNING_GUIDE_TEMPERATURE', '0.2'))
+GROQ_STRUCTURED_GUIDE_TEMPERATURE = float(os.getenv('GROQ_STRUCTURED_GUIDE_TEMPERATURE', '0'))
 AI_CACHE_TIMEOUT = int(os.getenv('AI_CACHE_TIMEOUT', str(60 * 60 * 24 * 30)))
 AI_CHAT_REQUESTS_PER_DAY = int(os.getenv('AI_CHAT_REQUESTS_PER_DAY', '20'))
 
