@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import AppShell from '../components/ui/AppShell';
 
 const copy = {
   privacy: {
@@ -22,11 +23,18 @@ const copy = {
 export default function LegalPage({ type }) {
   const page = copy[type];
   return (
-    <main className="legal-page">
-      <Link className="legal-back" to="/">← Back to RepoRadar</Link>
-      <p className="legal-eyebrow">REPORADAR · EFFECTIVE DECEMBER 8, 2026</p>
-      <h1>{page.title}</h1>
-      {page.sections.map(([heading, body]) => <section key={heading}><h2>{heading}</h2><p>{body}</p></section>)}
-    </main>
+    <AppShell>
+      <div className="rr-legal-page">
+        <Link className="rr-back-link" to="/">← Back to RepoRadar</Link>
+        <p className="rr-eyebrow" style={{ marginTop: '1rem' }}>REPORADAR · EFFECTIVE DECEMBER 8, 2026</p>
+        <h1>{page.title}</h1>
+        {page.sections.map(([heading, body]) => (
+          <section key={heading} className="rr-panel" style={{ marginTop: '1rem' }}>
+            <h2>{heading}</h2>
+            <p className="rr-muted-copy" style={{ marginTop: '0.5rem', lineHeight: 1.7 }}>{body}</p>
+          </section>
+        ))}
+      </div>
+    </AppShell>
   );
 }

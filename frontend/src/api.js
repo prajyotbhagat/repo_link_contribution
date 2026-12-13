@@ -10,7 +10,7 @@ function normalizeApiBase(rawUrl) {
   return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
 }
 
-const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL);
+export const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL);
 
 function getTokens() {
   return {
@@ -43,7 +43,10 @@ async function refreshAccessToken() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh }),
     });
-    if (!res.ok) { clearTokens(); throw new Error('Session expired'); }
+    if (!res.ok) {
+      clearTokens();
+      throw new Error('Session expired');
+    }
     const data = await res.json();
     saveTokens({ access: data.access, refresh: data.refresh });
     return data.access;
@@ -72,13 +75,13 @@ export async function apiFetch(path, options = {}) {
       res = await fetch(`${API_BASE}${path}`, { ...options, headers });
     } catch {
       clearTokens();
-      window.location.reload();
-      return;
+      window.dispatchEvent(new CustomEvent('reporadar:auth-expired'));
+      throw new Error('Session expired. Please sign in again.');
     }
   }
 
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+  if (!res.ok) throw new Error(data.detail || data.error || JSON.stringify(data));
   return data;
 }
 
@@ -108,15 +111,26 @@ export async function logout() {
 
 export async function getMe() {
   if (!getTokens().access) return null;
-  try { return await apiFetch('/auth/me/'); } catch { return null; }
+  try {
+    return await apiFetch('/auth/me/');
+  } catch {
+    return null;
+  }
 }
 
-export const fetchRepos = (query = '', language = '', limit = 200) =>
-  apiFetch(`/repos/recommendations/?query=${encodeURIComponent(query)}&language=${encodeURIComponent(language)}&limit=${limit}`);
+export const fetchRepos = (query = '', language = '', limit = 200, signal) =>
+  apiFetch(
+    `/repos/recommendations/?query=${encodeURIComponent(query)}&language=${encodeURIComponent(language)}&limit=${limit}`,
+    signal ? { signal } : undefined
+  );
 
-export const fetchRepo = (id) => apiFetch(`/repos/${id}/`);
+export const fetchTopRepos = (limit = 200, signal) =>
+  apiFetch(`/repos/top/?limit=${limit}`, signal ? { signal } : undefined);
 
-export const fetchRecentIssues = (id) => apiFetch(`/repos/${id}/recent_issues/`);
+export const fetchRepo = (id, signal) => apiFetch(`/repos/${id}/`, signal ? { signal } : undefined);
+
+export const fetchRecentIssues = (id, signal) =>
+  apiFetch(`/repos/${id}/recent_issues/`, signal ? { signal } : undefined);
 
 export const starRepo = (id) => apiFetch(`/repos/${id}/star/`, { method: 'POST' });
 
@@ -131,20 +145,35 @@ export const sendChatMessage = (session_id, message) =>
 export const fetchProfile = () => apiFetch('/profile/');
 export const updateProfile = (data) => apiFetch('/profile/', { method: 'PATCH', body: JSON.stringify(data) });
 export const fetchIssueMatches = () => apiFetch('/matches/issues/');
-export const fetchMatches = ({ language = '', max_difficulty = 5 } = {}) => apiFetch(`/matches/?limit=20&language=${encodeURIComponent(language)}&max_difficulty=${max_difficulty}`);
+export const fetchMatches = ({ language = '', max_difficulty = 5, limit = 20 } = {}, signal) =>
+  apiFetch(
+    `/matches/?limit=${limit}&language=${encodeURIComponent(language)}&max_difficulty=${max_difficulty}`,
+    signal ? { signal } : undefined
+  );
 export const fetchContributions = () => apiFetch('/contributions/');
 export const trackContribution = (data) => apiFetch('/contributions/', { method: 'POST', body: JSON.stringify(data) });
 export const updateContribution = (id, data) => apiFetch(`/contributions/${id}/`, { method: 'PATCH', body: JSON.stringify(data) });
-export const saveIssue = (issueId, status = 'saved') => apiFetch('/saved-issues/', { method: 'POST', body: JSON.stringify({ issue_id: issueId, status }) });
-export const unsaveIssue = (repoId, issueId) => apiFetch(`/repos/${repoId}/unsave_issue/`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) });
-export const updateSavedIssue = (savedId, data) => apiFetch(`/saved-issues/${savedId}/`, { method: 'PATCH', body: JSON.stringify(data) });
+export const saveIssue = (issueId, status = 'saved') =>
+  apiFetch('/saved-issues/', { method: 'POST', body: JSON.stringify({ issue_id: issueId, status }) });
+export const unsaveIssue = (repoId, issueId) =>
+  apiFetch(`/repos/${repoId}/unsave_issue/`, { method: 'POST', body: JSON.stringify({ issue_id: issueId }) });
+export const updateSavedIssue = (savedId, data) =>
+  apiFetch(`/saved-issues/${savedId}/`, { method: 'PATCH', body: JSON.stringify(data) });
+export const deleteSavedIssue = (savedId) =>
+  apiFetch(`/saved-issues/${savedId}/`, { method: 'DELETE' });
 export const fetchSavedIssues = () => apiFetch('/saved-issues/');
-export const sendIssueFeedback = (issueId, kind) => apiFetch(`/issues/${issueId}/feedback-kind/`, { method: 'POST', body: JSON.stringify({ kind }) });
-export const fetchStructuredGuide = (issueId, force = false) => apiFetch(`/issues/${issueId}/structured-guide/${force ? '?force=1' : ''}`);
-export const sendGuideFeedback = (issueId, helpful) => apiFetch(`/issues/${issueId}/feedback/`, { method: 'POST', body: JSON.stringify({ helpful }) });
-export const claimRepository = (repository_id) => apiFetch('/maintainer/claim/', { method: 'POST', body: JSON.stringify({ repository_id }) });
+export const sendIssueFeedback = (issueId, kind) =>
+  apiFetch(`/issues/${issueId}/feedback-kind/`, { method: 'POST', body: JSON.stringify({ kind }) });
+export const fetchStructuredGuide = (issueId, force = false) =>
+  apiFetch(`/issues/${issueId}/structured-guide/${force ? '?force=1' : ''}`);
+export const sendGuideFeedback = (issueId, helpful) =>
+  apiFetch(`/issues/${issueId}/feedback/`, { method: 'POST', body: JSON.stringify({ helpful }) });
+export const claimRepository = (repository_id) =>
+  apiFetch('/maintainer/claim/', { method: 'POST', body: JSON.stringify({ repository_id }) });
+export const fetchMaintainerRepos = () => apiFetch('/maintainer/repositories/');
 export const fetchMaintainerStats = (repoId) => apiFetch(`/maintainer/repositories/${repoId}/stats/`);
-export const updateGuide = (issueId, guide) => apiFetch(`/maintainer/issues/${issueId}/guide/`, { method: 'PATCH', body: JSON.stringify({ guide }) });
+export const updateGuide = (issueId, guide) =>
+  apiFetch(`/maintainer/issues/${issueId}/guide/`, { method: 'PATCH', body: JSON.stringify({ guide }) });
 
 export const ingestRepoAgent = (repo_id) =>
   apiFetch(`/repos/${repo_id}/agent/ingest/`, { method: 'POST' });

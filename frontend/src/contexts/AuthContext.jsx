@@ -7,6 +7,9 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     getMe().then((data) => setUser(data?.user ?? null));
+    const handleExpired = () => setUser(null);
+    window.addEventListener('reporadar:auth-expired', handleExpired);
+    return () => window.removeEventListener('reporadar:auth-expired', handleExpired);
   }, []);
 
   const login = async (email, password) => {

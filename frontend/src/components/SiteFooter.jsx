@@ -2,8 +2,8 @@ import { Link } from 'react-router-dom';
 
 export default function SiteFooter() {
   return (
-    <footer className="site-footer">
-      <p>AI guides are generated from public issue context and may need review.</p>
+    <footer className="rr-footer">
+      <p>RepoRadar — AI guides &amp; metrics are generated from public GitHub metadata.</p>
       <nav aria-label="Legal">
         <Link to="/privacy">Privacy</Link>
         <Link to="/terms">Terms</Link>

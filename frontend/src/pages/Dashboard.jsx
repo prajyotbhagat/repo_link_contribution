@@ -1,256 +1,562 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { fetchRepos, starRepo, unstarRepo } from '../api';
-import AppNav from '../components/AppNav';
-import GlassSelect from '../components/GlassSelect';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { fetchMatches, saveIssue, sendIssueFeedback } from '../api';
 import { useAuth } from '../contexts/auth';
-import SiteFooter from '../components/SiteFooter';
-
-function fmt(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n ?? 0); }
-function pct(v) { return Math.min(100, Math.max(0, v || 0)).toFixed(1); }
-function getInitial(name) { return (name || '?')[0].toUpperCase(); }
-function getScoreColor(score) {
-  if (score >= 70) return '#10b981';
-  if (score >= 45) return '#f59e0b';
-  return '#ef4444';
-}
-
-const SORT_LABELS = {
-  final_score: 'AI Score',
-  stars: 'Stars',
-  activity_score: 'Activity',
-  beginner_score: 'Beginner Friendly',
-  doc_score: 'Documentation',
-};
-
-const LANGUAGE_OPTIONS = [
-  { value: '', label: 'All Languages' },
-  ...['Python', 'JavaScript', 'TypeScript', 'Go', 'Rust', 'Java', 'C++', 'C', 'Ruby', 'PHP', 'Markdown', 'Shell'].map((l) => ({
-    value: l,
-    label: l,
-  })),
-];
-
-const SORT_OPTIONS = [
-  { value: 'final_score', label: 'Sort: AI Score' },
-  { value: 'stars', label: 'Sort: Stars' },
-  { value: 'activity_score', label: 'Sort: Activity' },
-  { value: 'beginner_score', label: 'Sort: Beginner Friendly' },
-  { value: 'doc_score', label: 'Sort: Documentation' },
-];
-
-function RepoCard({ repo, isAuthenticated, onStar }) {
-  const navigate = useNavigate();
-  const score = (repo.final_score || 0).toFixed(1);
-  const scoreColor = getScoreColor(repo.final_score);
-  const issueCount = repo.recent_issues_count || 0;
-  const badgeCls = issueCount === 0 ? 'zero' : '';
-  const starred = isAuthenticated && !!repo.is_starred;
-  const topics = (repo.topics || []).slice(0, 3);
-
-  return (
-    <div className="card">
-      <div className="card-header">
-        <div className="repo-icon">{getInitial(repo.name)}</div>
-        <div className="card-title-area">
-          <div className="card-title" title={repo.full_name}>{repo.full_name}</div>
-          <div className="card-owner">{repo.owner}</div>
-        </div>
-        <div className="repo-actions">
-          <button
-            className={`star-btn ${starred ? 'active' : ''}`}
-            title={starred ? 'Stop notifications' : 'Get issue notifications'}
-            onClick={e => { e.stopPropagation(); onStar(repo.id, starred); }}
-          >★</button>
-          <div
-            className="final-score-badge"
-            style={{ color: scoreColor, borderColor: scoreColor + '40', background: scoreColor + '18' }}
-            title="AI Final Score"
-          >{score}</div>
-        </div>
-      </div>
-
-      <div className="card-desc">{repo.description || 'No description available.'}</div>
-
-      <details className="repo-health">
-        <summary>Repo health</summary>
-        <div>Activity {pct(repo.activity_score)} · Beginner friendly {pct(repo.beginner_score)} · Docs {pct(repo.doc_score)} · Maintenance {pct(repo.maintenance_score)}</div>
-      </details>
-
-      <a className="issues-toggle" onClick={() => navigate(`/repo/${repo.id}`)} style={{ cursor: 'pointer' }}>
-        <span>🐛 Recent Issues</span>
-        <span className={`issues-badge ${badgeCls}`}>{issueCount} in last 5 days</span>
-        <span className="chevron">→</span>
-      </a>
-
-      <div className="card-footer">
-        {repo.language && <span className="tag tag-lang">{repo.language}</span>}
-        <span className="tag tag-stars">⭐ {fmt(repo.stars)}</span>
-        {repo.contributors_count ? <span className="tag tag-contribs">👥 {fmt(repo.contributors_count)}</span> : null}
-        {topics.map(t => <span key={t} className="tag tag-topic">{t}</span>)}
-        <a className="card-link" onClick={e => { e.stopPropagation(); navigate(`/repo/${repo.id}`); }} style={{ cursor: 'pointer' }}>
-          View →
-        </a>
-      </div>
-    </div>
-  );
-}
+import { useApp } from '../contexts/app';
+import AppShell from '../components/ui/AppShell';
+import RepoCard from '../components/ui/RepoCard';
+import MatchCard from '../components/MatchCard';
+import IssueDrawer from '../components/IssueDrawer';
+import { Button, EmptyState, ErrorState, SkeletonCard } from '../components/ui/Primitives';
+import {
+  IconActivity,
+  IconArrowRight,
+  IconClock,
+  IconCode,
+  IconFlame,
+  IconSearch,
+  IconSparkles,
+  IconTag,
+  IconX,
+} from '../components/ui/Icons';
+import { formatCompactNumber } from '../utils/repos';
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const { user } = useAuth();
-  const [repos, setRepos] = useState([]);
+  const {
+    repos,
+    reposLoading,
+    reposError,
+    refreshCatalog,
+    languageStats,
+    topicStats,
+    recentRepos,
+    searchHistory,
+    recordSearch,
+    clearSearchHistory,
+    setAuthModalOpen,
+    addToast,
+  } = useApp();
+
   const [query, setQuery] = useState('');
-  const [language, setLanguage] = useState('');
-  const [sortKey, setSortKey] = useState('final_score');
-  const [mode, setMode] = useState('Top Repos');
-  const [loading, setLoading] = useState(true);
-  const [authMsg, setAuthMsg] = useState({ text: '', type: '' });
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const searchRef = useRef(null);
 
-  const prevUserIdRef = useRef(undefined);
-  const filtersRef = useRef({ query: '', language: '', sortKey: 'final_score', mode: 'Top Repos' });
-
-  const load = useCallback(async (q = '', lang = '', sk = 'final_score', newMode, { silent = false } = {}) => {
-    filtersRef.current = { query: q, language: lang, sortKey: sk, mode: newMode };
-    if (!silent) setLoading(true);
-    try {
-      const data = await fetchRepos(q, lang);
-      const sorted = [...data].sort((a, b) => (b[sk] || 0) - (a[sk] || 0));
-      setRepos(sorted);
-      setMode(newMode || (q ? `AI: "${q}"` : lang ? `Language: ${lang}` : 'Top Repos'));
-    } catch (e) { console.error(e); }
-    finally { if (!silent) setLoading(false); }
-  }, []);
+  // Personalized issue recommendations when signed in
+  const [matchesState, setMatchesState] = useState({ items: [], loading: false, error: '', cold: false });
+  const [selectedIssue, setSelectedIssue] = useState(null);
 
   useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const data = await fetchRepos('', '');
-        if (!active) return;
-        const sorted = [...data].sort((a, b) => (b.final_score || 0) - (a.final_score || 0));
-        setRepos(sorted);
-        setMode('Top Repos');
-      } catch (e) {
-        console.error(e);
-      } finally {
-        if (active) setLoading(false);
+    const onPointerDown = (e) => {
+      if (searchRef.current && !searchRef.current.contains(e.target)) {
+        setSuggestOpen(false);
       }
-    })();
-    return () => { active = false; };
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
 
   useEffect(() => {
-    if (user === undefined) return;
-    const nextUserId = user?.id ?? null;
-    if (prevUserIdRef.current === undefined) {
-      prevUserIdRef.current = nextUserId;
-      return;
-    }
-    if (prevUserIdRef.current === nextUserId) return;
-    prevUserIdRef.current = nextUserId;
+    if (!user) return undefined;
+    const controller = new AbortController();
+    Promise.resolve()
+      .then(() => {
+        if (!controller.signal.aborted) {
+          setMatchesState((prev) => ({ ...prev, loading: true, error: '' }));
+        }
+        return fetchMatches({ limit: 6 }, controller.signal);
+      })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setMatchesState({
+            items: res.results || [],
+            loading: false,
+            error: '',
+            cold: !!res.cold_start,
+          });
+        }
+      })
+      .catch((err) => {
+        if (err.name !== 'AbortError') {
+          setMatchesState({
+            items: [],
+            loading: false,
+            error: err.message || 'Could not load recommendations.',
+            cold: false,
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [user]);
 
-    if (nextUserId === null) return;
+  const matches = user ? matchesState.items : [];
+  const matchesLoading = !!user && matchesState.loading;
+  const matchesError = user ? matchesState.error : '';
+  const coldStart = !!user && matchesState.cold;
 
-    const { query: q, language: lang, sortKey: sk, mode: m } = filtersRef.current;
-    load(q, lang, sk, m, { silent: true });
-  }, [user, load]);
-
-  const handleSortChange = (sk) => {
-    setSortKey(sk);
-    filtersRef.current.sortKey = sk;
-    const sorted = [...repos].sort((a, b) => (b[sk] || 0) - (a[sk] || 0));
-    setRepos(sorted);
+  const submitSearch = (term = query) => {
+    const clean = term.trim();
+    if (clean) recordSearch(clean);
+    setSuggestOpen(false);
+    navigate(clean ? `/discover?q=${encodeURIComponent(clean)}` : '/discover');
   };
 
-  const handleStar = async (repoId, currentlyStarred) => {
-    if (!user) { setAuthMsg({ text: 'Login or register first to star repositories.', type: 'error' }); return; }
+  const suggestions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return { repos: [], langs: [], topics: [] };
+    return {
+      repos: repos
+        .filter((r) => (r.full_name || '').toLowerCase().includes(q) || (r.description || '').toLowerCase().includes(q))
+        .slice(0, 4),
+      langs: languageStats.filter((l) => l.language.toLowerCase().includes(q)).slice(0, 3),
+      topics: topicStats.filter((t) => t.topic.toLowerCase().includes(q)).slice(0, 3),
+    };
+  }, [query, repos, languageStats, topicStats]);
+
+  const trendingRepos = useMemo(() => {
+    return [...repos]
+      .sort((a, b) => (b.final_score || 0) - (a.final_score || 0))
+      .slice(0, 6);
+  }, [repos]);
+
+  const beginnerFriendlyRepos = useMemo(() => {
+    return [...repos]
+      .filter((r) => (r.beginner_score || 0) > 0 || (r.good_first_issues_count || 0) > 0)
+      .sort((a, b) => (b.beginner_score || 0) - (a.beginner_score || 0))
+      .slice(0, 3);
+  }, [repos]);
+
+  const trendingSearchTerms = useMemo(() => {
+    const topLangs = languageStats.slice(0, 3).map((l) => ({ label: l.language, kind: 'language', value: l.language }));
+    const topTopics = topicStats.slice(0, 4).map((t) => ({ label: `#${t.topic}`, kind: 'topic', value: t.topic }));
+    return [...topLangs, ...topTopics];
+  }, [languageStats, topicStats]);
+
+  const catalogMetrics = useMemo(() => {
+    const totalStars = repos.reduce((acc, r) => acc + Number(r.stars || 0), 0);
+    const active7d = repos.filter((r) => (r.recent_issues_count || 0) > 0).length;
+    return {
+      totalRepos: repos.length,
+      totalStars,
+      languagesCount: languageStats.length,
+      activeRecentCount: active7d,
+    };
+  }, [repos, languageStats]);
+
+  const handleSaveMatch = async (issue) => {
     try {
-      if (currentlyStarred) await unstarRepo(repoId);
-      else await starRepo(repoId);
-      setRepos(rs => rs.map(r => r.id === repoId ? { ...r, is_starred: !currentlyStarred } : r));
-      setAuthMsg({ text: currentlyStarred ? 'Removed from notifications.' : 'Added to notifications!', type: 'success' });
-    } catch (e) { setAuthMsg({ text: e.message, type: 'error' }); }
+      await saveIssue(issue.id, 'saved');
+      setMatchesState((prev) => ({
+        ...prev,
+        items: prev.items.map((m) =>
+          m.issue.id === issue.id ? { ...m, issue: { ...m.issue, is_saved: true } } : m
+        ),
+      }));
+      addToast('Issue saved to your list.', 'success');
+    } catch (err) {
+      addToast(err.message || 'Could not save issue.', 'error');
+    }
   };
 
-  const resetFilters = () => {
-    setQuery('');
-    setLanguage('');
-    setSortKey('final_score');
-    load('', '', 'final_score', 'Top Repos');
+  const handleDismissMatch = async (issueId) => {
+    try {
+      await sendIssueFeedback(issueId, 'not_relevant');
+      setMatchesState((prev) => ({
+        ...prev,
+        items: prev.items.filter((m) => m.issue.id !== issueId),
+      }));
+      addToast('Marked not relevant. Matches refined.', 'info');
+    } catch (err) {
+      addToast(err.message || 'Failed to record feedback.', 'error');
+    }
   };
 
   return (
-    <div className="page-shell">
-      <div className="hero-backdrop" aria-hidden="true" />
+    <AppShell>
+      {/* Hero Section */}
+      <section className="rr-hero">
+        <div className="rr-hero-badge">
+          <span className="rr-status-dot is-online" />
+          <span>Developer Intelligence Platform</span>
+          {catalogMetrics.totalRepos > 0 && (
+            <span className="rr-mono">· {catalogMetrics.totalRepos} indexed repos</span>
+          )}
+        </div>
 
-      <AppNav authMsg={authMsg} setAuthMsg={setAuthMsg} />
+        <h1 className="rr-hero-title">Find your next favorite repository.</h1>
+        <p className="rr-hero-sub">
+          Explore the open-source universe. Discover projects, track innovation, and find tools worth building with.
+        </p>
 
-      <header className="hero-header">
-        <div className="hero-inner">
-          <h1 className="hero-title">Discover Open Source, Fast</h1>
-          <p className="tagline">AI-powered open source discovery — find repositories that actually matter to you</p>
-          <div className="search-container">
-            <div className="search-row">
-              <input
-                className="search-input"
-                placeholder="Search with AI... e.g. 'beginner friendly Python web framework'"
-                value={query}
-                onChange={e => setQuery(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && load()}
-              />
-              <button className="btn" onClick={() => load()}>Search</button>
-            </div>
-            <div className="filter-row">
-              <GlassSelect
-                value={language}
-                options={LANGUAGE_OPTIONS}
-                ariaLabel="Filter by language"
-                onChange={(val) => {
-                  setLanguage(val);
-                  load(query, val, sortKey);
-                }}
-              />
-              <GlassSelect
-                value={sortKey}
-                options={SORT_OPTIONS}
-                ariaLabel="Sort repositories"
-                onChange={handleSortChange}
-              />
-              <button className="btn btn-sm btn-outline" onClick={resetFilters}>Top Repos</button>
-              <button className="btn btn-sm btn-outline" onClick={resetFilters}>Clear</button>
-            </div>
+        {/* Interactive Search Bar */}
+        <div className="rr-hero-search-wrap" ref={searchRef}>
+          <div className="rr-hero-search">
+            <IconSearch size={18} className="rr-search-icon" />
+            <input
+              type="search"
+              value={query}
+              onFocus={() => setSuggestOpen(true)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSuggestOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitSearch();
+              }}
+              placeholder="Search repositories, stacks, or describe what you want to build…"
+              aria-label="Search repositories"
+            />
+            {query && (
+              <button
+                type="button"
+                className="rr-icon-btn"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+              >
+                <IconX size={14} />
+              </button>
+            )}
+            <Button onClick={() => submitSearch()}>Search</Button>
+          </div>
+
+          {suggestOpen &&
+            (suggestions.repos.length > 0 ||
+              suggestions.langs.length > 0 ||
+              suggestions.topics.length > 0 ||
+              (!query.trim() && searchHistory.length > 0)) && (
+              <div className="rr-search-dropdown">
+                {!query.trim() && searchHistory.length > 0 && (
+                  <div className="rr-suggest-group">
+                    <div className="rr-suggest-head">
+                      <span>Recent Searches</span>
+                      <button type="button" onClick={clearSearchHistory}>Clear</button>
+                    </div>
+                    <div className="rr-chip-row">
+                      {searchHistory.map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          className="rr-quick-chip"
+                          onClick={() => submitSearch(term)}
+                        >
+                          <IconClock size={12} /> {term}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {suggestions.repos.length > 0 && (
+                  <div className="rr-suggest-group">
+                    <div className="rr-suggest-head"><span>Repositories</span></div>
+                    {suggestions.repos.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        className="rr-suggest-row"
+                        onClick={() => {
+                          setSuggestOpen(false);
+                          navigate(`/repo/${r.id}`);
+                        }}
+                      >
+                        <span className="rr-suggest-name">{r.full_name}</span>
+                        <span className="rr-mono rr-suggest-meta">
+                          {r.language || 'Repo'} · ★ {formatCompactNumber(r.stars)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {(suggestions.langs.length > 0 || suggestions.topics.length > 0) && (
+                  <div className="rr-suggest-group">
+                    <div className="rr-suggest-head"><span>Languages &amp; Topics</span></div>
+                    <div className="rr-chip-row">
+                      {suggestions.langs.map((l) => (
+                        <button
+                          key={l.language}
+                          type="button"
+                          className="rr-quick-chip"
+                          onClick={() => navigate(`/discover?language=${encodeURIComponent(l.language)}`)}
+                        >
+                          <IconCode size={12} /> {l.language} ({l.count})
+                        </button>
+                      ))}
+                      {suggestions.topics.map((t) => (
+                        <button
+                          key={t.topic}
+                          type="button"
+                          className="rr-quick-chip"
+                          onClick={() => navigate(`/discover?topic=${encodeURIComponent(t.topic)}`)}
+                        >
+                          <IconTag size={12} /> #{t.topic}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+        </div>
+
+        {/* Trending terms & quick discovery filters */}
+        <div className="rr-hero-chips">
+          <span className="rr-chips-label">Quick discovery:</span>
+          <button
+            type="button"
+            className="rr-quick-chip is-accent"
+            onClick={() => navigate('/discover?filter=beginner')}
+          >
+            Good First Issues
+          </button>
+          <button
+            type="button"
+            className="rr-quick-chip is-cyan"
+            onClick={() => navigate('/discover?activity=recent_issues')}
+          >
+            Active Issues (5d)
+          </button>
+          {trendingSearchTerms.map((term) => (
+            <button
+              key={`${term.kind}-${term.value}`}
+              type="button"
+              className="rr-quick-chip"
+              onClick={() =>
+                navigate(
+                  term.kind === 'language'
+                    ? `/discover?language=${encodeURIComponent(term.value)}`
+                    : `/discover?topic=${encodeURIComponent(term.value)}`
+                )
+              }
+            >
+              {term.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Live Telemetry Summary Strip */}
+        <div className="rr-kpi-strip">
+          <div className="rr-kpi-cell">
+            <span>Indexed Repositories</span>
+            <strong className="rr-mono">{formatCompactNumber(catalogMetrics.totalRepos)}</strong>
+          </div>
+          <div className="rr-kpi-cell">
+            <span>Combined Stars</span>
+            <strong className="rr-mono">{formatCompactNumber(catalogMetrics.totalStars)}</strong>
+          </div>
+          <div className="rr-kpi-cell">
+            <span>Languages Tracked</span>
+            <strong className="rr-mono">{catalogMetrics.languagesCount}</strong>
+          </div>
+          <div className="rr-kpi-cell">
+            <span>With 5d Open Issues</span>
+            <strong className="rr-mono rr-text-green">{catalogMetrics.activeRecentCount}</strong>
           </div>
         </div>
-      </header>
+      </section>
 
-      <main id="repos-section">
-        {!loading && repos.length > 0 && (
-          <div className="stats-bar">
-            <div className="stat-pill">Showing <span>{repos.length}</span> repositories</div>
-            <div className="stat-pill">Mode: <span>{mode}</span></div>
-            <div className="sort-info">Sorted by {SORT_LABELS[sortKey] || 'AI Score'}</div>
+      {/* Section A: Trending Repositories */}
+      <section className="rr-section">
+        <div className="rr-section-head">
+          <div>
+            <div className="rr-section-kicker"><IconFlame size={14} /> TOP SCORED</div>
+            <h2>Trending Repositories</h2>
           </div>
-        )}
+          <Link to="/trending" className="rr-link-more">
+            View leaderboard <IconArrowRight size={14} />
+          </Link>
+        </div>
 
-        {loading ? (
-          <div className="loader" style={{ gridColumn: '1/-1' }}>
-            <div className="spinner" />
-            <span style={{ color: 'var(--muted)', fontSize: '.9rem' }}>Searching with AI...</span>
+        {reposError ? (
+          <ErrorState message={reposError} onRetry={() => refreshCatalog()} />
+        ) : reposLoading ? (
+          <div className="rr-grid">
+            {[1, 2, 3, 4, 5, 6].map((n) => <SkeletonCard key={n} />)}
           </div>
-        ) : repos.length === 0 ? (
-          <div className="empty-state" style={{ gridColumn: '1/-1' }}>
-            <h3>No repositories found</h3>
-            <p>Try a different search or clear the filters.</p>
-          </div>
+        ) : trendingRepos.length === 0 ? (
+          <EmptyState
+            title="No repositories indexed yet"
+            description="Run the GitHub crawler to populate live repository intelligence."
+          />
         ) : (
-          <div className="grid">
-            {repos.map(repo => (
-              <RepoCard key={repo.id} repo={repo} isAuthenticated={!!user} onStar={handleStar} />
+          <div className="rr-grid">
+            {trendingRepos.map((repo, index) => (
+              <RepoCard key={repo.id} repo={repo} rank={index + 1} />
             ))}
           </div>
         )}
-      </main>
-      <SiteFooter />
-    </div>
+      </section>
+
+      {/* Section B: Recommended for You */}
+      <section className="rr-section">
+        <div className="rr-section-head">
+          <div>
+            <div className="rr-section-kicker"><IconSparkles size={14} /> PERSONALIZED INTELLIGENCE</div>
+            <h2>Recommended for You</h2>
+          </div>
+          <Link to="/recommendations" className="rr-link-more">
+            All recommendations <IconArrowRight size={14} />
+          </Link>
+        </div>
+
+        {!user ? (
+          <div className="rr-split-panel">
+            <div className="rr-cta-card">
+              <h3>Unlock tailored issue &amp; repository matches</h3>
+              <p>
+                Sign in and share your languages, experience level, and interests so RepoRadar can match you with real open issues and explain why each fits.
+              </p>
+              <div className="rr-cta-actions">
+                <Button onClick={() => setAuthModalOpen(true)}>Sign in to personalize</Button>
+                <Button variant="outline" onClick={() => navigate('/discover?filter=beginner')}>
+                  Browse beginner-friendly repos
+                </Button>
+              </div>
+            </div>
+
+            <div className="rr-mini-stack">
+              <div className="rr-mini-stack-title">Beginner-friendly repositories from catalog</div>
+              {beginnerFriendlyRepos.length > 0 ? (
+                beginnerFriendlyRepos.map((r) => <RepoCard key={r.id} repo={r} compact />)
+              ) : (
+                <p className="rr-muted-copy">Explore Discover to filter repositories by activity and documentation.</p>
+              )}
+            </div>
+          </div>
+        ) : matchesLoading ? (
+          <div className="rr-grid">
+            {[1, 2, 3].map((n) => <SkeletonCard key={n} />)}
+          </div>
+        ) : matchesError ? (
+          <ErrorState message={matchesError} onRetry={() => navigate('/recommendations')} />
+        ) : matches.length === 0 ? (
+          <EmptyState
+            title={coldStart ? 'Complete your contributor profile' : 'No personalized matches yet'}
+            description="Add your skills and interests to rank open issues tailored to your stack."
+            action={<Button onClick={() => navigate('/onboarding')}>Set up skills</Button>}
+          />
+        ) : (
+          <div className="rr-match-grid">
+            {matches.slice(0, 6).map((item) => (
+              <MatchCard
+                key={item.issue.id}
+                item={item}
+                onOpen={setSelectedIssue}
+                onSave={handleSaveMatch}
+                onDismiss={handleDismissMatch}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Section C: Trending Technologies */}
+      <section className="rr-section">
+        <div className="rr-section-head">
+          <div>
+            <div className="rr-section-kicker"><IconActivity size={14} /> ECOSYSTEM SIGNALS</div>
+            <h2>Trending Technologies</h2>
+          </div>
+          <Link to="/languages" className="rr-link-more">
+            Explore all languages <IconArrowRight size={14} />
+          </Link>
+        </div>
+
+        <div className="rr-tech-grid">
+          <div className="rr-panel">
+            <div className="rr-panel-head">
+              <h3>Language Distribution</h3>
+              <span className="rr-mono rr-muted-copy">Live from {repos.length} repos</span>
+            </div>
+            <div className="rr-lang-bars">
+              {languageStats.slice(0, 8).map((lang) => (
+                <button
+                  key={lang.language}
+                  type="button"
+                  className="rr-lang-bar-row"
+                  onClick={() => navigate(`/discover?language=${encodeURIComponent(lang.language)}`)}
+                >
+                  <div className="rr-lang-bar-meta">
+                    <span className="rr-lang-name">
+                      <span className="rr-lang-dot" style={{ backgroundColor: lang.color }} />
+                      {lang.language}
+                    </span>
+                    <span className="rr-mono rr-muted-copy">
+                      {lang.count} repos · {lang.share}%
+                    </span>
+                  </div>
+                  <div className="rr-score-track">
+                    <div
+                      className="rr-score-fill"
+                      style={{ width: `${Math.max(4, lang.share)}%`, backgroundColor: lang.color }}
+                    />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="rr-panel">
+            <div className="rr-panel-head">
+              <h3>Popular Topics</h3>
+              <Link to="/topics" className="rr-link-more">View directory →</Link>
+            </div>
+            {topicStats.length === 0 ? (
+              <p className="rr-muted-copy">Topics will appear once repositories with GitHub topics are crawled.</p>
+            ) : (
+              <div className="rr-topic-cloud">
+                {topicStats.slice(0, 24).map((t) => (
+                  <button
+                    key={t.topic}
+                    type="button"
+                    className="rr-topic-pill"
+                    onClick={() => navigate(`/discover?topic=${encodeURIComponent(t.topic)}`)}
+                  >
+                    <span>#{t.topic}</span>
+                    <span className="rr-mono">{t.count}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Section D: Recently Discovered */}
+      <section className="rr-section">
+        <div className="rr-section-head">
+          <div>
+            <div className="rr-section-kicker"><IconClock size={14} /> CONTINUE EXPLORING</div>
+            <h2>Recently Discovered</h2>
+          </div>
+          {recentRepos.length > 0 && (
+            <Link to="/recent" className="rr-link-more">
+              View history <IconArrowRight size={14} />
+            </Link>
+          )}
+        </div>
+
+        {recentRepos.length === 0 ? (
+          <EmptyState
+            title="No recently viewed repositories yet"
+            description="Open any repository card or quick preview to build your exploration trail."
+            action={<Button variant="outline" onClick={() => navigate('/discover')}>Browse Discover</Button>}
+          />
+        ) : (
+          <div className="rr-grid">
+            {recentRepos.slice(0, 3).map((repo) => (
+              <RepoCard key={repo.id} repo={repo} compact />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <IssueDrawer
+        item={selectedIssue}
+        onClose={() => setSelectedIssue(null)}
+        onToast={(msg) => addToast(msg, 'success')}
+      />
+    </AppShell>
   );
 }

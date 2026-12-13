@@ -1,31 +1,76 @@
-import { HashRouter, Routes, Route } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
+import { HashRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
+import { AppProvider } from './contexts/AppContext';
+import { ErrorBoundary, SkeletonCard } from './components/ui/Primitives';
 import Dashboard from './pages/Dashboard';
-import RepoDetail from './pages/RepoDetail';
-import LegalPage from './pages/LegalPage';
-import Workspace from './pages/Workspace';
-import Maintainer from './pages/Maintainer';
-import Onboarding from './pages/Onboarding';
-import ForYou from './pages/ForYou';
-import SavedTracker from './pages/SavedTracker';
+
+const Discover = lazy(() => import('./pages/Discover'));
+const Trending = lazy(() => import('./pages/Trending'));
+const ForYou = lazy(() => import('./pages/ForYou'));
+const RepoDetail = lazy(() => import('./pages/RepoDetail'));
+const LanguagesPage = lazy(() =>
+  import('./pages/ExploreTaxonomies').then((m) => ({ default: m.LanguagesPage }))
+);
+const TopicsPage = lazy(() =>
+  import('./pages/ExploreTaxonomies').then((m) => ({ default: m.TopicsPage }))
+);
+const SavedTracker = lazy(() => import('./pages/SavedTracker'));
+const RecentlyViewed = lazy(() =>
+  import('./pages/RecentlyViewed').then((m) => ({ default: m.RecentlyViewed }))
+);
+const ActivityPage = lazy(() =>
+  import('./pages/RecentlyViewed').then((m) => ({ default: m.ActivityPage }))
+);
+const Onboarding = lazy(() => import('./pages/Onboarding'));
+const Workspace = lazy(() => import('./pages/Workspace'));
+const Maintainer = lazy(() => import('./pages/Maintainer'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const LegalPage = lazy(() => import('./pages/LegalPage'));
+
+function RouteFallback() {
+  return (
+    <div style={{ padding: '2rem', display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
+      <SkeletonCard />
+      <SkeletonCard />
+      <SkeletonCard />
+    </div>
+  );
+}
 
 export default function App() {
   return (
-    <AuthProvider>
-      <HashRouter>
-        <Routes>
-          <Route path="/" element={<ForYou />} />
-          <Route path="/explore" element={<Dashboard />} />
-          <Route path="/repo/:id" element={<RepoDetail />} />
-          <Route path="/privacy" element={<LegalPage type="privacy" />} />
-          <Route path="/terms" element={<LegalPage type="terms" />} />
-          <Route path="/workspace" element={<Workspace />} />
-          <Route path="/maintainer" element={<Maintainer />} />
-          <Route path="/onboarding" element={<Onboarding />} />
-          <Route path="/saved" element={<SavedTracker initial="saved" />} />
-          <Route path="/tracker" element={<SavedTracker initial="in_progress" />} />
-        </Routes>
-      </HashRouter>
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <AppProvider>
+          <HashRouter>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/discover" element={<Discover />} />
+                <Route path="/explore" element={<Discover />} />
+                <Route path="/trending" element={<Trending />} />
+                <Route path="/recommendations" element={<ForYou />} />
+                <Route path="/for-you" element={<ForYou />} />
+                <Route path="/languages" element={<LanguagesPage />} />
+                <Route path="/topics" element={<TopicsPage />} />
+                <Route path="/saved" element={<SavedTracker key="saved" initial="saved" />} />
+                <Route path="/tracker" element={<SavedTracker key="tracker" initial="in_progress" />} />
+                <Route path="/recent" element={<RecentlyViewed />} />
+                <Route path="/activity" element={<ActivityPage />} />
+                <Route path="/repo/:id" element={<RepoDetail />} />
+                <Route path="/onboarding" element={<Onboarding />} />
+                <Route path="/profile" element={<Onboarding />} />
+                <Route path="/workspace" element={<Workspace />} />
+                <Route path="/maintainer" element={<Maintainer />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/privacy" element={<LegalPage type="privacy" />} />
+                <Route path="/terms" element={<LegalPage type="terms" />} />
+              </Routes>
+            </Suspense>
+          </HashRouter>
+        </AppProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

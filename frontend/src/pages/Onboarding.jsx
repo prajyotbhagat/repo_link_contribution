@@ -1,18 +1,201 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { updateProfile } from '../api';
+import { fetchProfile, updateProfile } from '../api';
+import { useAuth } from '../contexts/auth';
+import { useApp } from '../contexts/app';
+import AppShell from '../components/ui/AppShell';
+import { Button, EmptyState } from '../components/ui/Primitives';
 
-const SUGGESTED_SKILLS = ['Python', 'JavaScript', 'TypeScript', 'React', 'Django', 'Testing', 'Documentation', 'Data science', 'DevOps'];
+const SUGGESTED_SKILLS = [
+  'Python',
+  'JavaScript',
+  'TypeScript',
+  'React',
+  'Django',
+  'Go',
+  'Rust',
+  'Testing',
+  'Documentation',
+  'Data science',
+  'DevOps',
+];
 
 export default function Onboarding() {
   const navigate = useNavigate();
-  const [step, setStep] = useState(1); const [skills, setSkills] = useState([]); const [level, setLevel] = useState(1); const [hours, setHours] = useState(3); const [interests, setInterests] = useState(''); const [error, setError] = useState('');
-  const toggle = (skill) => setSkills((items) => items.includes(skill) ? items.filter((x) => x !== skill) : [...items, skill]);
-  const save = async () => { try { await updateProfile({ skills, level, hours_per_week: hours, interests_text: interests }); navigate('/'); } catch (e) { setError(e.message); } };
-  return <main className="onboarding"><div className="stepper" aria-label={`Step ${step} of 3`}><span className={step >= 1 ? 'active' : ''}>1</span><i /><span className={step >= 2 ? 'active' : ''}>2</span><i /><span className={step >= 3 ? 'active' : ''}>3</span></div>
-    {step === 1 && <section><p className="eyebrow">STEP 1 OF 3</p><h1>What do you want to build with?</h1><p>Pick skills you know or want to practice.</p><div className="skill-chips">{SUGGESTED_SKILLS.map((skill) => <button className={skills.includes(skill) ? 'selected' : ''} onClick={() => toggle(skill)} key={skill}>{skills.includes(skill) ? '✓ ' : ''}{skill}</button>)}</div><button className="text-button" onClick={() => setError('GitHub language import will be available after you connect a GitHub account.')}>Import from GitHub languages</button></section>}
-    {step === 2 && <section><p className="eyebrow">STEP 2 OF 3</p><h1>Set your pace</h1><label>Experience level: <b>{level}/5</b><input aria-label="Experience level" type="range" min="1" max="5" value={level} onChange={(e) => setLevel(Number(e.target.value))}/></label><label>Hours available per week<input aria-label="Hours per week" type="number" min="1" max="80" value={hours} onChange={(e) => setHours(Number(e.target.value))}/></label></section>}
-    {step === 3 && <section><p className="eyebrow">STEP 3 OF 3</p><h1>What interests you?</h1><textarea value={interests} onChange={(e) => setInterests(e.target.value)} placeholder="For example: data visualisation, developer tools, accessibility…"/><p>You can skip this and refine your matches later.</p></section>}
-    {error && <p className="form-error">{error}</p>}<div className="onboarding-actions">{step > 1 && <button className="btn btn-outline" onClick={() => setStep(step - 1)}>Back</button>}{step < 3 ? <button className="btn" onClick={() => setStep(step + 1)}>Continue</button> : <><button className="btn btn-outline" onClick={() => navigate('/')}>Skip for now</button><button className="btn" onClick={save}>Find my issues</button></>}</div>
-  </main>;
+  const { user } = useAuth();
+  const { setAuthModalOpen, addToast } = useApp();
+
+  const [step, setStep] = useState(1);
+  const [skills, setSkills] = useState([]);
+  const [level, setLevel] = useState(2);
+  const [hours, setHours] = useState(4);
+  const [interests, setInterests] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    fetchProfile()
+      .then((p) => {
+        if (Array.isArray(p.skills)) setSkills(p.skills);
+        if (p.level) setLevel(p.level);
+        if (p.hours_per_week) setHours(p.hours_per_week);
+        if (p.interests_text) setInterests(p.interests_text);
+      })
+      .catch(() => {});
+  }, [user]);
+
+  const toggle = (skill) =>
+    setSkills((items) =>
+      items.includes(skill) ? items.filter((x) => x !== skill) : [...items, skill]
+    );
+
+  const save = async () => {
+    if (!user) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await updateProfile({
+        skills,
+        level,
+        hours_per_week: hours,
+        interests_text: interests,
+      });
+      addToast('Profile updated. Personalizing matches…', 'success');
+      navigate('/recommendations');
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <AppShell
+      title="Contributor Profile & Skills"
+      subtitle="Calibrate your skills, pace, and interests so RepoRadar surfaces issues worth tackling."
+    >
+      {!user ? (
+        <EmptyState
+          title="Sign in to save your contributor profile"
+          description="Your skills and weekly availability power personalized open-source issue recommendations."
+          action={<Button onClick={() => setAuthModalOpen(true)}>Sign in</Button>}
+        />
+      ) : (
+        <div className="rr-panel rr-onboarding-card">
+          <div className="rr-stepper" aria-label={`Step ${step} of 3`}>
+            <button type="button" className={step >= 1 ? 'active' : ''} onClick={() => setStep(1)}>1. Skills</button>
+            <span className="rr-step-line" />
+            <button type="button" className={step >= 2 ? 'active' : ''} onClick={() => setStep(2)}>2. Pace</button>
+            <span className="rr-step-line" />
+            <button type="button" className={step >= 3 ? 'active' : ''} onClick={() => setStep(3)}>3. Interests</button>
+          </div>
+
+          {step === 1 && (
+            <section className="rr-onboard-step">
+              <p className="rr-eyebrow">STEP 1 OF 3</p>
+              <h2>What do you want to build with?</h2>
+              <p className="rr-muted-copy">Pick technologies you know or want to practice.</p>
+              <div className="rr-chip-row">
+                {SUGGESTED_SKILLS.map((skill) => {
+                  const selected = skills.includes(skill);
+                  return (
+                    <button
+                      type="button"
+                      key={skill}
+                      className={`rr-toggle-chip ${selected ? 'is-active' : ''}`}
+                      onClick={() => toggle(skill)}
+                    >
+                      {selected ? '✓ ' : ''}{skill}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="rr-text-btn"
+                onClick={() =>
+                  setError('Personal GitHub OAuth import is not configured; select your skills manually above.')
+                }
+              >
+                Import from GitHub languages
+              </button>
+            </section>
+          )}
+
+          {step === 2 && (
+            <section className="rr-onboard-step">
+              <p className="rr-eyebrow">STEP 2 OF 3</p>
+              <h2>Set your pace</h2>
+              <div className="rr-form-stack">
+                <label className="rr-field">
+                  <span>Experience level: <strong className="rr-mono">{level}/5</strong></span>
+                  <input
+                    aria-label="Experience level"
+                    type="range"
+                    min="1"
+                    max="5"
+                    value={level}
+                    onChange={(e) => setLevel(Number(e.target.value))}
+                  />
+                </label>
+                <label className="rr-field">
+                  <span>Hours available per week</span>
+                  <input
+                    aria-label="Hours per week"
+                    type="number"
+                    min="1"
+                    max="80"
+                    value={hours}
+                    onChange={(e) => setHours(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+            </section>
+          )}
+
+          {step === 3 && (
+            <section className="rr-onboard-step">
+              <p className="rr-eyebrow">STEP 3 OF 3</p>
+              <h2>What interests you?</h2>
+              <label className="rr-field">
+                <span>Domains or problem spaces</span>
+                <textarea
+                  rows={4}
+                  value={interests}
+                  onChange={(e) => setInterests(e.target.value)}
+                  placeholder="For example: developer tools, CLI utilities, data visualization, API performance, accessibility…"
+                />
+              </label>
+            </section>
+          )}
+
+          {error && <div className="rr-form-error">{error}</div>}
+
+          <div className="rr-onboard-actions">
+            {step > 1 && (
+              <Button variant="outline" onClick={() => setStep(step - 1)}>
+                Back
+              </Button>
+            )}
+            {step < 3 ? (
+              <Button onClick={() => setStep(step + 1)}>Continue</Button>
+            ) : (
+              <>
+                <Button variant="outline" onClick={() => navigate('/recommendations')}>
+                  Skip for now
+                </Button>
+                <Button onClick={save} disabled={saving}>
+                  {saving ? 'Saving…' : 'Save & find issues'}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
 }

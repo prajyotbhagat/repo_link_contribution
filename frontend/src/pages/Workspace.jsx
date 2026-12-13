@@ -1,18 +1,187 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { fetchProfile, updateProfile, fetchIssueMatches, fetchContributions, trackContribution, updateContribution } from '../api';
+import {
+  fetchContributions,
+  fetchMatches,
+  fetchProfile,
+  trackContribution,
+  updateContribution,
+  updateProfile,
+} from '../api';
+import { useAuth } from '../contexts/auth';
+import { useApp } from '../contexts/app';
+import AppShell from '../components/ui/AppShell';
+import { Button, EmptyState, ErrorState } from '../components/ui/Primitives';
 
 export default function Workspace() {
-  const [profile, setProfile] = useState({ skills: [], bio: '' });
-  const [skills, setSkills] = useState(''); const [matches, setMatches] = useState([]); const [contributions, setContributions] = useState([]); const [message, setMessage] = useState('');
-  const load = () => Promise.all([fetchProfile(), fetchIssueMatches(), fetchContributions()]).then(([p, m, c]) => { setProfile(p); setSkills((p.skills || []).join(', ')); setMatches(m.matches || []); setContributions(c.contributions || []); }).catch(e => setMessage(e.message));
-  useEffect(load, []);
-  const save = async () => { const p = await updateProfile({ skills: skills.split(',').map(x => x.trim()).filter(Boolean), bio: profile.bio }); setProfile(p); setMessage('Skills saved. Matches updated when issue embeddings are available.'); load(); };
-  const add = async (issue) => { await trackContribution({ issue_id: issue.id, status: 'planned' }); load(); };
-  const setStatus = async (id, status) => { await updateContribution(id, { status }); load(); };
-  return <main className="workspace page"><Link className="legal-back" to="/">← Explore repositories</Link><h1>My contribution workspace</h1>{message && <p className="workspace-message">{message}</p>}
-    <section className="workspace-card"><h2>Your skills</h2><p>Use comma-separated skills to find issues that fit your experience.</p><input value={skills} onChange={e => setSkills(e.target.value)} placeholder="Python, React, testing"/><textarea value={profile.bio} onChange={e => setProfile({ ...profile, bio: e.target.value })} placeholder="What do you want to learn?"/><button className="btn" onClick={save}>Save profile</button></section>
-    <section className="workspace-card"><h2>Recommended issues</h2>{matches.length ? matches.map(issue => <div className="workspace-row" key={issue.id}><div><strong>{issue.repository_name} · #{issue.github_issue_number} {issue.title}</strong><span>{issue.difficulty_label} · {issue.match_score}% match</span></div><button className="btn btn-sm" onClick={() => add(issue)}>Track</button></div>) : <p>Add skills to see matching open issues.</p>}</section>
-    <section className="workspace-card"><h2>My contributions</h2>{contributions.length ? contributions.map(c => <div className="workspace-row" key={c.id}><div><strong>{c.issue.title}</strong><span>{c.issue.repository_name} · {c.status.replace('_', ' ')}</span></div><select value={c.status} onChange={e => setStatus(c.id, e.target.value)}>{['planned', 'in_progress', 'submitted', 'merged', 'abandoned'].map(s => <option key={s}>{s}</option>)}</select></div>) : <p>Track an issue to build your contribution history.</p>}</section>
-  </main>;
+  const { user } = useAuth();
+  const { setAuthModalOpen, addToast } = useApp();
+
+  const [interestsText, setInterestsText] = useState('');
+  const [skills, setSkills] = useState('');
+  const [matches, setMatches] = useState([]);
+  const [contributions, setContributions] = useState([]);
+  const [error, setError] = useState('');
+
+  const load = () => {
+    if (!user) return;
+    Promise.all([fetchProfile(), fetchMatches({ limit: 12 }), fetchContributions()])
+      .then(([p, m, c]) => {
+        setError('');
+        setInterestsText(p.interests_text || '');
+        setSkills((p.skills || []).join(', '));
+        setMatches(m.results || []);
+        setContributions(c.contributions || []);
+      })
+      .catch((e) => setError(e.message));
+  };
+
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    Promise.all([fetchProfile(), fetchMatches({ limit: 12 }), fetchContributions()])
+      .then(([p, m, c]) => {
+        if (!active) return;
+        setError('');
+        setInterestsText(p.interests_text || '');
+        setSkills((p.skills || []).join(', '));
+        setMatches(m.results || []);
+        setContributions(c.contributions || []);
+      })
+      .catch((e) => {
+        if (active) setError(e.message);
+      });
+    return () => { active = false; };
+  }, [user]);
+
+  const save = async () => {
+    try {
+      await updateProfile({
+        skills: skills.split(',').map((x) => x.trim()).filter(Boolean),
+        interests_text: interestsText,
+      });
+      addToast('Skills saved and profile embedding queued.', 'success');
+      load();
+    } catch (e) {
+      addToast(e.message, 'error');
+    }
+  };
+
+  const add = async (issue) => {
+    try {
+      await trackContribution({ issue_id: issue.id, status: 'planned' });
+      addToast('Added to contribution history.', 'success');
+      load();
+    } catch (e) {
+      addToast(e.message, 'error');
+    }
+  };
+
+  const setStatus = async (id, status) => {
+    try {
+      await updateContribution(id, { status });
+      addToast(`Updated contribution status to ${status.replace('_', ' ')}.`, 'success');
+      load();
+    } catch (e) {
+      addToast(e.message, 'error');
+    }
+  };
+
+  return (
+    <AppShell
+      title="Contribution Workspace"
+      subtitle="Refine your contributor profile, queue matched issues, and manage active pull requests."
+    >
+      {!user ? (
+        <EmptyState
+          title="Sign in to access your contribution workspace"
+          action={<Button onClick={() => setAuthModalOpen(true)}>Sign in</Button>}
+        />
+      ) : (
+        <div className="rr-workspace-stack">
+          {error && <ErrorState message={error} onRetry={load} />}
+
+          <section className="rr-panel">
+            <h2>Your Skills &amp; Interests</h2>
+            <p className="rr-muted-copy">Comma-separated skills used to match open issues.</p>
+            <div className="rr-form-stack">
+              <label className="rr-field">
+                <span>Skills</span>
+                <input
+                  value={skills}
+                  onChange={(e) => setSkills(e.target.value)}
+                  placeholder="Python, React, TypeScript, testing"
+                />
+              </label>
+              <label className="rr-field">
+                <span>Learning goals &amp; interests</span>
+                <textarea
+                  rows={3}
+                  value={interestsText}
+                  onChange={(e) => setInterestsText(e.target.value)}
+                  placeholder="What do you want to learn or build?"
+                />
+              </label>
+              <div>
+                <Button onClick={save}>Save profile</Button>
+              </div>
+            </div>
+          </section>
+
+          <section className="rr-panel">
+            <h2>Top Matched Issues ({matches.length})</h2>
+            {matches.length ? (
+              <div className="rr-tracker-list">
+                {matches.map((item) => (
+                  <div className="rr-tracker-item" key={item.issue.id}>
+                    <div>
+                      <p className="rr-mono rr-muted-copy">
+                        {item.repo.full_name} · #{item.issue.github_issue_number}
+                      </p>
+                      <h3>{item.issue.title}</h3>
+                      <span className="rr-mono rr-muted-copy">
+                        {item.issue.difficulty_label} · {item.match}% match
+                      </span>
+                    </div>
+                    <Button size="sm" onClick={() => add(item.issue)}>Track</Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="rr-muted-copy">Add skills above to see matching open issues.</p>
+            )}
+          </section>
+
+          <section className="rr-panel">
+            <h2>My Contributions ({contributions.length})</h2>
+            {contributions.length ? (
+              <div className="rr-tracker-list">
+                {contributions.map((c) => (
+                  <div className="rr-tracker-item" key={c.id}>
+                    <div>
+                      <p className="rr-mono rr-muted-copy">
+                        {c.issue.repository_name} · {c.status.replace('_', ' ')}
+                      </p>
+                      <h3>{c.issue.title}</h3>
+                    </div>
+                    <select
+                      className="rr-native-select"
+                      value={c.status}
+                      onChange={(e) => setStatus(c.id, e.target.value)}
+                      aria-label={`Status for ${c.issue.title}`}
+                    >
+                      {['planned', 'in_progress', 'submitted', 'merged', 'abandoned'].map((s) => (
+                        <option key={s} value={s}>{s.replace('_', ' ')}</option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="rr-muted-copy">Track an issue to build your contribution history.</p>
+            )}
+          </section>
+        </div>
+      )}
+    </AppShell>
+  );
 }
