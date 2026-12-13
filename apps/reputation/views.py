@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 from .models import Contribution, DeveloperReputation, GitHubIdentity, ReputationNotification, WebhookEvent
 from .serializers import BadgeSerializer, ContributionSerializer, DeveloperIdentitySerializer, NotificationSerializer
 from .services.github_oauth import (
-    build_oauth_authorize_url, complete_oauth_connection, disconnect_github_account,
+    build_oauth_authorize_url, connect_github_account, disconnect_github_account,
     is_oauth_configured, verify_oauth_state,
 )
 from .services.ranking import get_developer_ranks, get_leaderboard
@@ -61,7 +61,7 @@ class GitHubConnectView(APIView):
             if state_user_id != request.user.id:
                 return Response({'detail': 'Invalid or expired OAuth state.'}, status=status.HTTP_400_BAD_REQUEST)
             try:
-                identity = complete_oauth_connection(user=request.user, code=code, redirect_uri=request.data.get('redirect_uri', ''))
+                identity = connect_github_account(user=request.user, code=code, redirect_uri=request.data.get('redirect_uri', ''))
             except PermissionError as exc:
                 return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
             except (ValueError, TypeError) as exc:
@@ -94,7 +94,7 @@ class GitHubOAuthCallbackView(APIView):
             return Response({'detail': 'Invalid or expired OAuth state.'}, status=status.HTTP_400_BAD_REQUEST)
         user = get_object_or_404(get_user_model(), pk=user_id)
         try:
-            identity = complete_oauth_connection(user=user, code=code)
+            identity = connect_github_account(user=user, code=code)
         except (ValueError, PermissionError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         sync_identity_task.delay(identity.id, backfill=True)

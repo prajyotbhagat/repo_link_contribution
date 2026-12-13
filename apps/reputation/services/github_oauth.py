@@ -135,6 +135,11 @@ def connect_github_account(*, user, code: str, redirect_uri: str = '') -> GitHub
     return identity
 
 
+# Kept as a compatibility alias for deployments that imported the original
+# proposed service name while the public service name is connect_github_account.
+complete_oauth_connection = connect_github_account
+
+
 @transaction.atomic
 def disconnect_github_account(*, user) -> bool:
     identity = GitHubIdentity.objects.filter(user=user).first()
