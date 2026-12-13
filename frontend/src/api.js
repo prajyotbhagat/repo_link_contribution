@@ -183,3 +183,15 @@ export const checkAgentStatus = (repo_id, session_id) =>
 
 export const sendAgentMessage = (session_id, message) =>
   apiFetch(`/agent/chat/${session_id}/`, { method: 'POST', body: JSON.stringify({ message }) });
+
+export const fetchMyReputation = () => apiFetch('/developers/me/reputation/');
+export const fetchGitHubProfile = () => apiFetch('/github/profile/');
+export const fetchDeveloper = (username) => apiFetch(`/developers/${encodeURIComponent(username)}/`);
+export const fetchDeveloperContributions = (username, page = 1) =>
+  apiFetch(`/developers/${encodeURIComponent(username)}/contributions/?page=${page}`);
+export const fetchLeaderboard = ({ scope = 'global', language = '', topic = '', page = 1, search = '' } = {}) => {
+  const base = language ? `/leaderboard/languages/${encodeURIComponent(language)}/` : topic ? `/leaderboard/topics/${encodeURIComponent(topic)}/` : `/leaderboard/${scope === '90d' ? '90-days' : scope}/`;
+  return apiFetch(`${base}?page=${page}&search=${encodeURIComponent(search)}`);
+};
+export const connectGitHub = (data = {}) => apiFetch('/github/connect/', { method: 'POST', body: JSON.stringify(data) });
+export const syncGitHub = () => apiFetch('/github/sync/', { method: 'POST', body: JSON.stringify({}) });

@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     # Local apps
     'apps.repositories',
     'apps.crawler',
+    'apps.reputation',
 ]
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -197,6 +198,14 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': crontab(hour=13, minute=15),
         'kwargs': {'per_category': 50},
     },
+    'reputation-sync-connected-developers': {
+        'task': 'reputation.sync_all_connected_identities',
+        'schedule': crontab(minute='*/30'),
+    },
+    'reputation-refresh-time-windows-daily': {
+        'task': 'reputation.refresh_all_reputations_and_snapshots',
+        'schedule': crontab(hour=0, minute=15),
+    },
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -287,3 +296,41 @@ SENTRY_DSN = os.getenv('SENTRY_DSN', '')
 if SENTRY_DSN:
     import sentry_sdk
     sentry_sdk.init(dsn=SENTRY_DSN, traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.05')), send_default_pii=False)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# GitHub OAuth, Webhooks & Developer Reputation Engine
+# ──────────────────────────────────────────────────────────────────────────────
+
+GITHUB_OAUTH_CLIENT_ID = os.getenv('GITHUB_OAUTH_CLIENT_ID', '')
+GITHUB_OAUTH_CLIENT_SECRET = os.getenv('GITHUB_OAUTH_CLIENT_SECRET', '')
+GITHUB_OAUTH_REDIRECT_URI = os.getenv('GITHUB_OAUTH_REDIRECT_URI', '')
+GITHUB_OAUTH_SUCCESS_URL = os.getenv('GITHUB_OAUTH_SUCCESS_URL', '/#/reputation?github=connected')
+GITHUB_WEBHOOK_SECRET = os.getenv('GITHUB_WEBHOOK_SECRET', '')
+GITHUB_APP_SLUG = os.getenv('GITHUB_APP_SLUG', 'reporadar')
+
+REPUTATION_SCORING_RULE_VERSION = os.getenv('REPUTATION_SCORING_RULE_VERSION', 'v1.0')
+REPUTATION_SCORING_CONFIG = {
+    'base_points': {
+        'merged_pr': 30,
+        'accepted_issue_resolution': 12,
+        'approved_review': 10,
+        'substantial_review_feedback': 5,
+        'merged_docs_pr': 15,
+        'meaningful_bug_report': 5,
+        'significant_feature_pr': 40,
+        'verified_release_contribution': 15,
+    },
+    'multiplier': {
+        'base': 0.8,
+        'significance_weight': 0.1,
+        'complexity_weight': 0.1,
+    },
+    'anti_abuse': {
+        'max_comments_per_repo_per_day': 3,
+        'max_issues_per_repo_per_day': 5,
+        'max_commit_points_per_day': 10,
+        'min_substantive_review_chars': 40,
+        'min_meaningful_bug_chars': 50,
+    },
+}
+REPUTATION_LEADERBOARD_CACHE_TTL = int(os.getenv('REPUTATION_LEADERBOARD_CACHE_TTL', '300'))

@@ -27,6 +27,9 @@ const Workspace = lazy(() => import('./pages/Workspace'));
 const Maintainer = lazy(() => import('./pages/Maintainer'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));
+const ReputationDashboard = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.ReputationDashboard })));
+const Leaderboard = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.Leaderboard })));
+const PublicDeveloperProfile = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.PublicDeveloperProfile })));
 
 function RouteFallback() {
   return (
@@ -64,6 +67,9 @@ export default function App() {
                 <Route path="/workspace" element={<Workspace />} />
                 <Route path="/maintainer" element={<Maintainer />} />
                 <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/reputation" element={<ReputationDashboard />} />
+                <Route path="/leaderboard" element={<Leaderboard />} />
+                <Route path="/developers/:username" element={<PublicDeveloperProfile />} />
                 <Route path="/privacy" element={<LegalPage type="privacy" />} />
                 <Route path="/terms" element={<LegalPage type="terms" />} />
               </Routes>

@@ -46,6 +46,8 @@ const PRIMARY_NAV = [
 
 const WORKFLOW_NAV = [
   { to: '/tracker', label: 'Issue Tracker', icon: IconList },
+  { to: '/reputation', label: 'Reputation', icon: IconUser },
+  { to: '/leaderboard', label: 'Leaderboard', icon: IconActivity },
   { to: '/maintainer', label: 'Maintainer', icon: IconShield },
 ];
 

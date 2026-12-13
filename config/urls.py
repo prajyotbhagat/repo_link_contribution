@@ -46,6 +46,7 @@ urlpatterns = [
     path('terms/', terms, name='terms'),
     path('admin/', admin.site.urls),
     path('api/', include('apps.repositories.urls')),
+    path('api/', include('apps.reputation.urls')),
     path('api/auth/token/refresh/', TokenRefreshView.as_view(), name='token-refresh'),
     path('api/crawler/', include('apps.crawler.urls')),
 ]

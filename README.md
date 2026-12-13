@@ -32,6 +32,12 @@
    - Users can star/watch repositories to receive formatted HTML email notifications containing AI summaries and learning guides when new issues arrive.
 9. **Continuous Background Synchronization**
    - Uses **Celery**, **Celery Beat**, and **Redis** to crawl repositories daily (`crawler.run_all_categories` at `13:15` `Asia/Kolkata`), generate embeddings, and dispatch notifications asynchronously.
+10. **Verified Developer Reputation & Rankings**
+   - Connect a GitHub account through OAuth, anchored to GitHub's immutable numeric user ID rather than a mutable username.
+   - Accepts signed GitHub App webhooks, stores unique delivery IDs, validates merged PR state through GitHub before awarding points, and processes deliveries asynchronously.
+   - Tracks verified pull requests, reviews, issues, documentation work, and releases through a configurable scoring engine with anti-abuse checks.
+   - Maintains an immutable-style reputation ledger for awards, reversals, and audited administrative adjustments; totals, levels, badges, and leaderboards are rebuildable from it.
+   - Provides global, monthly, rolling-90-day, language, and topic leaderboards plus public developer profiles and activity histories.
 
 ---
 
@@ -67,6 +73,7 @@ RepoRadar/
 ├── apps/
 │   ├── analytics/          # AI scoring, NLP README quality, Gemini/Groq summarizer & guides, Celery tasks
 │   ├── crawler/            # GitHub App auth, GitHub crawler service, Celery tasks, trigger endpoint
+│   ├── reputation/         # GitHub identities/installations, webhook pipeline, ledger, rankings, APIs, tasks
 │   └── repositories/       # Models, matching engine, rate limits, notifications, DRF views & serializers
 ├── config/                 # Django settings (settings.py, settings_prod.py), Celery app, URLs, WSGI/ASGI
 ├── docs/                   # GitHub API compliance and email deliverability guides
@@ -104,6 +111,13 @@ Copy `.env.example` to `.env` in the root directory and configure the required v
 | `GITHUB_APP_ID` | GitHub App ID | Required for authenticated GitHub crawls |
 | `GITHUB_APP_INSTALLATION_ID` | Installation ID for the target org/account | Required for authenticated GitHub crawls |
 | `GITHUB_APP_PRIVATE_KEY` | GitHub App PEM private key (supports literal `\n`) | Required for authenticated GitHub crawls |
+| `GITHUB_WEBHOOK_SECRET` | Secret used to verify GitHub `X-Hub-Signature-256` webhook signatures | Required for developer reputation webhooks |
+| `GITHUB_OAUTH_CLIENT_ID` | GitHub OAuth App client ID | Required to connect developer accounts |
+| `GITHUB_OAUTH_CLIENT_SECRET` | GitHub OAuth App client secret | Required to connect developer accounts |
+| `GITHUB_OAUTH_REDIRECT_URI` | Backend callback URI, e.g. `https://api.example.com/api/github/callback/` | Required for OAuth |
+| `GITHUB_OAUTH_SUCCESS_URL` | Frontend URL used after successful server-side OAuth exchange | `/#/reputation?github=connected` |
+| `REPUTATION_SCORING_RULE_VERSION` | Version written into new score ledger entries | `v1.0` |
+| `REPUTATION_LEADERBOARD_CACHE_TTL` | Leaderboard cache TTL in seconds | `300` |
 | `GEMINI_API_KEY` | Google Gemini API key for summaries and embeddings | Required for Gemini features |
 | `GEMINI_MODEL` | Gemini model ID for issue summaries | `gemini-3.5-flash-lite` |
 | `GEMINI_EMBEDDING_MODEL` | Gemini model ID for vector embeddings | `gemini-embedding-001` |
@@ -131,6 +145,7 @@ Use [`.env.example`](.env.example) as the configuration template. GitHub App ins
 - Error events are sent to Sentry only when `SENTRY_DSN` is configured (`send_default_pii=False`); logs are written to stdout.
 - Review [GitHub API compliance](docs/github-api-compliance.md), the public [privacy policy](templates/privacy.html) (`/privacy/`), and [terms](templates/terms.html) (`/terms/`) before launch.
 - Configure SPF, DKIM, and DMARC before enabling production mail; see the [deliverability checklist](docs/email-deliverability.md).
+- See [Developer Reputation](docs/developer-reputation.md) for GitHub App event subscriptions, OAuth callback setup, reputation architecture, and deployment notes.
 
 ---
 
@@ -226,6 +241,24 @@ docker compose exec web python manage.py migrate
 - `GET /api/maintainer/repositories/` — List claimed repositories and their issues
 - `GET /api/maintainer/repositories/{repo_id}/stats/` — View watcher, saved issue, contribution, and guide feedback stats
 - `PATCH /api/maintainer/issues/{issue_id}/guide/` — Override/update the learning guide for an issue
+
+### Developer Reputation & GitHub Integration
+- `POST /api/github/connect/` — Start OAuth authorization, exchange an OAuth code, or disconnect with `{"disconnect": true}`
+- `GET /api/github/callback/` — GitHub OAuth callback; exchanges code server-side and redirects to the frontend
+- `GET /api/github/profile/` — Connected GitHub identity and reputation state for the authenticated user
+- `POST /api/github/sync/` — Queue public contribution synchronization for the authenticated user
+- `POST /api/github/webhook/` — GitHub App webhook receiver; validates raw HMAC signature and returns `202` promptly
+- `GET /api/developers/me/reputation/` — Authenticated developer reputation dashboard data
+- `GET /api/developers/{username}/` — Public developer profile
+- `GET /api/developers/{username}/contributions/`, `/badges/`, `/activity/` — Public verified activity data
+- `GET /api/leaderboard/global/`, `/monthly/`, `/90-days/` — Lifetime and time-window leaderboards
+- `GET /api/leaderboard/languages/{language}/`, `/topics/{topic}/` — Technology/topic leaderboards
+
+#### GitHub App setup for reputation
+
+Create a separate or expanded RepoRadar GitHub App and subscribe it to: **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issues**, **Issue comments**, **Push**, **Installation**, and **Installation repositories**. Set the webhook URL to `https://<api-host>/api/github/webhook/`, configure `GITHUB_WEBHOOK_SECRET`, and grant only read permissions required to validate installed repositories. Configure the OAuth App callback as `https://<api-host>/api/github/callback/`.
+
+Webhook deliveries are deduplicated by `X-GitHub-Delivery`. A delivery alone never proves a merged contribution: RepoRadar validates PR state using the installed GitHub App before verified reputation is awarded. Public OAuth synchronization supplements installed repositories, but never attempts to read private activity without permission.
 
 ### Background Tasks & Crawler
 - `GET /api/crawler/trigger/?token=<CRAWLER_SECRET_TOKEN>` — Queue `run_all_categories_task` asynchronously
