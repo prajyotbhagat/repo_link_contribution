@@ -31,13 +31,14 @@
 8. **Automated HTML Email Notifications**
    - Users can star/watch repositories to receive formatted HTML email notifications containing AI summaries and learning guides when new issues arrive.
 9. **Continuous Background Synchronization**
-   - Uses **Celery**, **Celery Beat**, and **Redis** to crawl repositories daily (`crawler.run_all_categories` at `13:15` `Asia/Kolkata`), generate embeddings, and dispatch notifications asynchronously.
+   - Uses **Celery**, **Celery Beat**, and **Redis** to crawl repositories daily (`crawler.run_all_categories` at `13:15` `Asia/Kolkata`), sync connected GitHub developer activity every 30 minutes (`reputation.sync_all_connected_identities`), reconcile unverified webhook PRs hourly (`reputation.reconcile_pending_contributions`), and refresh rolling reputation windows and leaderboard snapshots daily (`reputation.refresh_all_reputations_and_snapshots`).
 10. **Verified Developer Reputation & Rankings**
-   - Connect a GitHub account through OAuth, anchored to GitHub's immutable numeric user ID rather than a mutable username.
-   - Accepts signed GitHub App webhooks, stores unique delivery IDs, validates merged PR state through GitHub before awarding points, and processes deliveries asynchronously.
-   - Tracks verified pull requests, reviews, issues, documentation work, and releases through a configurable scoring engine with anti-abuse checks.
-   - Maintains an immutable-style reputation ledger for awards, reversals, and audited administrative adjustments; totals, levels, badges, and leaderboards are rebuildable from it.
-   - Provides global, monthly, rolling-90-day, language, and topic leaderboards plus public developer profiles and activity histories.
+   - Connect a GitHub account through OAuth (`read:user`), anchored to GitHub's immutable numeric user ID rather than a mutable username, with Fernet-encrypted token storage and one-click disconnect/revocation.
+   - Accepts signed GitHub App webhooks (`pull_request`, `pull_request_review`, `pull_request_review_comment`, `issues`, `issue_comment`, `push`, `release`, `installation`, `installation_repositories`), stores unique delivery IDs, validates merged PR state through GitHub before awarding points, and processes deliveries asynchronously with retries and dead-letter audit logging.
+   - Supplements installed repositories with paginated GitHub GraphQL and REST public contribution sync (strictly skipping private repositories).
+   - Tracks verified pull requests, code reviews, issues, documentation work, and releases through a configurable scoring engine (`Base Points × (0.8 + 0.1×S + 0.1×C)`) with anti-abuse protections (bot filtering, self-review blocking, revert detection, daily burst limits).
+   - Maintains an immutable-style `ContributionScore` ledger for awards, reversals, and audited administrative adjustments; totals, 8 developer levels (`Explorer` through `Legend`), 8 configurable achievement badges, and Redis-cached leaderboards are rebuildable from it.
+   - Provides a Developer Reputation Dashboard (`/reputation`), interactive Global/Monthly/90-Day/Language/Topic Leaderboards (`/leaderboard`) with rank-movement deltas, Public Developer Portfolios (`/developers/{username}`), 8-week activity heatmaps, filterable contribution histories, and in-app reputation notifications.
 
 ---
 
@@ -76,13 +77,14 @@ RepoRadar/
 │   ├── reputation/         # GitHub identities/installations, webhook pipeline, ledger, rankings, APIs, tasks
 │   └── repositories/       # Models, matching engine, rate limits, notifications, DRF views & serializers
 ├── config/                 # Django settings (settings.py, settings_prod.py), Celery app, URLs, WSGI/ASGI
-├── docs/                   # GitHub API compliance and email deliverability guides
+├── docs/                   # Developer reputation, GitHub API compliance, and email deliverability guides
 ├── frontend/               # React + Vite SPA
 │   ├── src/
 │   │   ├── api.js          # Fetch client with automatic JWT token refresh
-│   │   ├── components/     # AppNav, AuthPanel, ChatDrawer, IssueDrawer, LearnWithBugsGuide, MatchCard, etc.
+│   │   ├── components/     # AppShell, AuthPanel, ChatDrawer, IssueDrawer, LearnWithBugsGuide, MatchCard, etc.
 │   │   ├── contexts/       # AuthContext and state helpers
-│   │   └── pages/          # ForYou, Dashboard, RepoDetail, Onboarding, Workspace, SavedTracker, Maintainer, LegalPage
+│   │   └── pages/          # Dashboard, Discover, ForYou, Reputation, RepoDetail, Maintainer, SettingsPage, etc.
+│   ├── tests/              # Frontend automated tests (`node --test`)
 │   ├── vite.config.js
 │   └── package.json
 ├── templates/              # Django templates (index.html, repo_detail.html, privacy.html, terms.html)
@@ -111,6 +113,7 @@ Copy `.env.example` to `.env` in the root directory and configure the required v
 | `GITHUB_APP_ID` | GitHub App ID | Required for authenticated GitHub crawls |
 | `GITHUB_APP_INSTALLATION_ID` | Installation ID for the target org/account | Required for authenticated GitHub crawls |
 | `GITHUB_APP_PRIVATE_KEY` | GitHub App PEM private key (supports literal `\n`) | Required for authenticated GitHub crawls |
+| `GITHUB_APP_SLUG` | Public GitHub App slug for installation URLs | `reporadar` |
 | `GITHUB_WEBHOOK_SECRET` | Secret used to verify GitHub `X-Hub-Signature-256` webhook signatures | Required for developer reputation webhooks |
 | `GITHUB_OAUTH_CLIENT_ID` | GitHub OAuth App client ID | Required to connect developer accounts |
 | `GITHUB_OAUTH_CLIENT_SECRET` | GitHub OAuth App client secret | Required to connect developer accounts |
@@ -192,9 +195,10 @@ docker compose exec web python manage.py migrate
   python manage.py check
   python manage.py test
   ```
-- **Frontend lint & production build:**
+- **Frontend tests, lint & production build:**
   ```bash
   cd frontend
+  npm test
   npm run lint
   npm run build
   ```
@@ -243,20 +247,24 @@ docker compose exec web python manage.py migrate
 - `PATCH /api/maintainer/issues/{issue_id}/guide/` — Override/update the learning guide for an issue
 
 ### Developer Reputation & GitHub Integration
-- `POST /api/github/connect/` — Start OAuth authorization, exchange an OAuth code, or disconnect with `{"disconnect": true}`
+- `POST /api/github/connect/` — Start OAuth authorization, exchange an OAuth code, or disconnect/revoke with `{"disconnect": true}`
 - `GET /api/github/callback/` — GitHub OAuth callback; exchanges code server-side and redirects to the frontend
 - `GET /api/github/profile/` — Connected GitHub identity and reputation state for the authenticated user
-- `POST /api/github/sync/` — Queue public contribution synchronization for the authenticated user
+- `GET /api/github/app/` — Public GitHub App installation URL and active installation count
+- `POST /api/github/sync/` — Queue public contribution synchronization (`{"backfill": true|false}`) for the authenticated user
 - `POST /api/github/webhook/` — GitHub App webhook receiver; validates raw HMAC signature and returns `202` promptly
 - `GET /api/developers/me/reputation/` — Authenticated developer reputation dashboard data
-- `GET /api/developers/{username}/` — Public developer profile
-- `GET /api/developers/{username}/contributions/`, `/badges/`, `/activity/` — Public verified activity data
-- `GET /api/leaderboard/global/`, `/monthly/`, `/90-days/` — Lifetime and time-window leaderboards
+- `GET /api/developers/me/notifications/` & `POST /api/developers/me/notifications/mark-read/` — Reputation notifications feed and read-state management
+- `GET /api/developers/{username}/` — Public developer profile, level progress, ranks, and badge catalog
+- `GET /api/developers/{username}/contributions/`, `/badges/`, `/activity/` — Filterable/paginated public contributions, badge progress, and daily activity series
+- `GET /api/leaderboard/filters/` — Supported languages and active topics for leaderboard filtering
+- `GET /api/leaderboard/global/`, `/monthly/`, `/90-days/` — Lifetime and time-window leaderboards (supports `?search=`, `?sort=score|contributions|level`, `?language=`, `?topic=`)
 - `GET /api/leaderboard/languages/{language}/`, `/topics/{topic}/` — Technology/topic leaderboards
+- `POST /api/reputation/admin/contributions/{contribution_id}/review/` — Staff-only (`IsAdminUser`) moderation endpoint (`approve`, `reverse`, `reject`) with audit logging
 
 #### GitHub App setup for reputation
 
-Create a separate or expanded RepoRadar GitHub App and subscribe it to: **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issues**, **Issue comments**, **Push**, **Installation**, and **Installation repositories**. Set the webhook URL to `https://<api-host>/api/github/webhook/`, configure `GITHUB_WEBHOOK_SECRET`, and grant only read permissions required to validate installed repositories. Configure the OAuth App callback as `https://<api-host>/api/github/callback/`.
+Create a separate or expanded RepoRadar GitHub App and subscribe it to: **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issues**, **Issue comments**, **Push**, **Release**, **Installation**, and **Installation repositories**. Set the webhook URL to `https://<api-host>/api/github/webhook/`, configure `GITHUB_WEBHOOK_SECRET`, and grant only read permissions required to validate installed repositories. Configure the OAuth App callback as `https://<api-host>/api/github/callback/`.
 
 Webhook deliveries are deduplicated by `X-GitHub-Delivery`. A delivery alone never proves a merged contribution: RepoRadar validates PR state using the installed GitHub App before verified reputation is awarded. Public OAuth synchronization supplements installed repositories, but never attempts to read private activity without permission.
 

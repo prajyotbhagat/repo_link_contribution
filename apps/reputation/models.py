@@ -284,6 +284,11 @@ class ContributionScore(models.Model):
             models.Index(fields=['transaction_type', 'created_at']),
         ]
 
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError('ContributionScore ledger entries are immutable and cannot be modified.')
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.identity.username}: {self.final_points:+d} XP ({self.transaction_type})"
 

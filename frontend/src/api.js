@@ -186,12 +186,52 @@ export const sendAgentMessage = (session_id, message) =>
 
 export const fetchMyReputation = () => apiFetch('/developers/me/reputation/');
 export const fetchGitHubProfile = () => apiFetch('/github/profile/');
+export const fetchGitHubAppInfo = () => apiFetch('/github/app/');
 export const fetchDeveloper = (username) => apiFetch(`/developers/${encodeURIComponent(username)}/`);
-export const fetchDeveloperContributions = (username, page = 1) =>
-  apiFetch(`/developers/${encodeURIComponent(username)}/contributions/?page=${page}`);
-export const fetchLeaderboard = ({ scope = 'global', language = '', topic = '', page = 1, search = '' } = {}) => {
-  const base = language ? `/leaderboard/languages/${encodeURIComponent(language)}/` : topic ? `/leaderboard/topics/${encodeURIComponent(topic)}/` : `/leaderboard/${scope === '90d' ? '90-days' : scope}/`;
-  return apiFetch(`${base}?page=${page}&search=${encodeURIComponent(search)}`);
+export const fetchDeveloperContributions = (
+  username,
+  { page = 1, pageSize = 15, status = '', type = '', language = '', sort = 'newest' } = {}
+) => {
+  const params = new URLSearchParams({ page: String(page), page_size: String(pageSize), sort });
+  if (status) params.set('status', status);
+  if (type) params.set('type', type);
+  if (language) params.set('language', language);
+  return apiFetch(`/developers/${encodeURIComponent(username)}/contributions/?${params.toString()}`);
 };
-export const connectGitHub = (data = {}) => apiFetch('/github/connect/', { method: 'POST', body: JSON.stringify(data) });
-export const syncGitHub = () => apiFetch('/github/sync/', { method: 'POST', body: JSON.stringify({}) });
+export const fetchDeveloperActivity = (username) =>
+  apiFetch(`/developers/${encodeURIComponent(username)}/activity/`);
+export const fetchReputationNotifications = () => apiFetch('/developers/me/notifications/');
+export const markReputationNotificationsRead = (ids = []) =>
+  apiFetch('/developers/me/notifications/mark-read/', {
+    method: 'POST',
+    body: JSON.stringify(ids.length ? { ids } : {}),
+  });
+export const fetchLeaderboardFilters = () => apiFetch('/leaderboard/filters/');
+export const fetchLeaderboard = ({
+  scope = 'global',
+  language = '',
+  topic = '',
+  page = 1,
+  pageSize = 25,
+  search = '',
+  sort = 'score',
+} = {}) => {
+  const base = language
+    ? `/leaderboard/languages/${encodeURIComponent(language)}/`
+    : topic
+      ? `/leaderboard/topics/${encodeURIComponent(topic)}/`
+      : `/leaderboard/${scope === '90d' ? '90-days' : scope}/`;
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+    search,
+    sort,
+  });
+  return apiFetch(`${base}?${params.toString()}`);
+};
+export const connectGitHub = (data = {}) =>
+  apiFetch('/github/connect/', { method: 'POST', body: JSON.stringify(data) });
+export const disconnectGitHub = () =>
+  apiFetch('/github/connect/', { method: 'POST', body: JSON.stringify({ disconnect: true }) });
+export const syncGitHub = (backfill = false) =>
+  apiFetch('/github/sync/', { method: 'POST', body: JSON.stringify({ backfill }) });

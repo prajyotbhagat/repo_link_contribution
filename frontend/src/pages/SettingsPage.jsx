@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { fetchGitHubProfile } from '../api';
 import { useAuth } from '../contexts/auth';
 import { useApp } from '../contexts/app';
 import AppShell from '../components/ui/AppShell';
@@ -7,6 +9,7 @@ import { IconGitHub, IconMoon, IconSun } from '../components/ui/Icons';
 
 export default function SettingsPage() {
   const { user, logout } = useAuth();
+  const [ghProfile, setGhProfile] = useState(null);
   const {
     theme,
     setTheme,
@@ -17,6 +20,19 @@ export default function SettingsPage() {
     setAuthModalOpen,
     addToast,
   } = useApp();
+
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    fetchGitHubProfile()
+      .then((res) => {
+        if (active) setGhProfile(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   return (
     <AppShell
@@ -98,10 +114,14 @@ export default function SettingsPage() {
             <div>
               <strong><IconGitHub size={14} /> GitHub Connection Status</strong>
               <p className="rr-muted-copy">
-                Repository crawling is powered by the server-side GitHub App. Personal GitHub OAuth account linking is not configured on this backend.
+                {user && ghProfile?.connected
+                  ? `Connected to @${ghProfile.developer?.username} (#${ghProfile.developer?.github_user_id}). Contributions sync automatically.`
+                  : 'Connect your GitHub account via OAuth (read:user) to automatically track contributions and earn reputation XP.'}
               </p>
             </div>
-            <span className="rr-mode-pill">Server App Active</span>
+            <Link to="/reputation" className="rr-btn rr-btn-outline rr-btn-sm">
+              {user && ghProfile?.connected ? 'Manage GitHub' : 'Connect GitHub'}
+            </Link>
           </div>
         </section>
 

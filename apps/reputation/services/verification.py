@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import make_aware
-from apps.repositories.models import Repository
+from apps.repositories.models import Issue as RepoIssue, Repository
 from apps.reputation.models import Contribution, GitHubIdentity, ReputationNotification
 from apps.reputation.services.identity import resolve_or_create_github_identity
 from apps.reputation.services.scoring import (
@@ -215,6 +215,7 @@ def process_pull_request_event(
         'metadata': {
             'changed_files': changed_files,
             'commits': commits_count,
+            'commit_shas': pr.get('commit_shas') or [],
             'review_comments': review_comments,
             'linked_issues': linked_issues,
             'labels': labels,
@@ -254,13 +255,50 @@ def process_pull_request_event(
                     reason=f"Reverted by merged PR #{pr_number}: {contribution.title}",
                 )
 
-        # Also verify linked issue resolutions if an open issue record exists
-        for issue_num in linked_issues[:2]:
+        # Verify accepted issue resolutions when a merged PR closes a real tracked issue
+        for issue_num_str in linked_issues[:2]:
+            try:
+                issue_num = int(issue_num_str)
+            except (TypeError, ValueError):
+                continue
             linked_key = f"issue:{repo_id}:{issue_num}"
             linked_issue = Contribution.objects.filter(external_key=linked_key).first()
-            if linked_issue and linked_issue.contribution_type == 'meaningful_bug_report':
-                # Track maintainer/PR-confirmed resolution for the PR author if distinct
-                pass
+            repo_issue = RepoIssue.objects.filter(repository=repo, github_issue_number=issue_num).first() if repo else None
+            if not linked_issue and not repo_issue:
+                continue
+            # Anti-abuse: do not award issue resolution if the same developer opened and immediately self-closed a trivial issue
+            if linked_issue and linked_issue.identity_id == identity.id and (occurred_at - linked_issue.occurred_at) < timedelta(hours=1):
+                continue
+            res_key = f"issue_res:{repo_id}:{issue_num}"
+            res_existing = Contribution.objects.filter(external_key=res_key).first()
+            if res_existing and res_existing.verification_status == 'reversed':
+                continue
+            issue_title = (linked_issue.title if linked_issue else repo_issue.title) or f"Issue #{issue_num}"
+            res_contrib, res_created = Contribution.objects.update_or_create(
+                external_key=res_key,
+                defaults={
+                    'identity': identity,
+                    'repository': repo,
+                    'repository_full_name': repo_full_name,
+                    'repository_language': language,
+                    'repository_topics': topics,
+                    'contribution_type': 'accepted_issue_resolution',
+                    'verification_status': 'verified',
+                    'source': source,
+                    'title': f"Resolved #{issue_num}: {issue_title}"[:500],
+                    'description': f"Resolved by merged PR #{pr_number}",
+                    'github_url': (linked_issue.github_url if linked_issue else (repo_issue.issue_url if repo_issue else pr.get('html_url', ''))),
+                    'github_number': issue_num,
+                    'complexity_score': min(2.0, complexity),
+                    'repository_significance': significance,
+                    'metadata': {'resolved_by_pr': pr_number, 'issue_number': issue_num},
+                    'occurred_at': occurred_at,
+                    'verified_at': timezone.now(),
+                },
+            )
+            if res_created or not res_existing or res_existing.verification_status != 'verified':
+                _create_verified_notification(res_contrib)
+            award_contribution_score(res_contrib)
 
     return contribution
 
@@ -299,12 +337,20 @@ def process_pull_request_review_event(
     body = (review.get('body') or '').strip()
     min_chars = int(get_scoring_config().get('anti_abuse', {}).get('min_substantive_review_chars', 40))
 
-    # Self-review protection
+    existing = Contribution.objects.filter(external_key=external_key).first()
+
+    # Self-review protection & dismissed reviews
     is_self_review = pr_author.get('id') and int(reviewer['id']) == int(pr_author['id'])
-    if action == 'dismissed':
-        existing = Contribution.objects.filter(external_key=external_key).first()
+    if action == 'dismissed' or review_state == 'dismissed':
         if existing:
-            reverse_contribution_score(existing, reason='Pull request review dismissed.')
+            if existing.verification_status == 'verified':
+                reverse_contribution_score(existing, reason='Pull request review dismissed.')
+            elif existing.verification_status != 'reversed':
+                existing.verification_status = 'rejected'
+                existing.save(update_fields=['verification_status', 'updated_at'])
+        return existing
+
+    if existing and existing.verification_status == 'reversed':
         return existing
 
     if review_state == 'approved':
@@ -320,7 +366,7 @@ def process_pull_request_review_event(
         status = 'rejected'
         suspicious = False
         reason = 'Review comment below substantive threshold.'
-    elif _check_daily_burst(
+    elif (not existing or existing.verification_status != 'verified') and _check_daily_burst(
         identity,
         repo_full_name,
         ['approved_review', 'substantial_review_feedback'],
@@ -341,7 +387,7 @@ def process_pull_request_review_event(
         body_length=len(body),
     )
 
-    contribution, _ = Contribution.objects.update_or_create(
+    contribution, created = Contribution.objects.update_or_create(
         external_key=external_key,
         defaults={
             'identity': identity,
@@ -367,7 +413,8 @@ def process_pull_request_review_event(
     )
 
     if status == 'verified':
-        _create_verified_notification(contribution)
+        if created or not existing or existing.verification_status != 'verified':
+            _create_verified_notification(contribution)
         award_contribution_score(contribution)
 
     return contribution
@@ -407,19 +454,30 @@ def process_issue_event(
     min_bug_chars = int(get_scoring_config().get('anti_abuse', {}).get('min_meaningful_bug_chars', 50))
     is_bug = any('bug' in lbl for lbl in labels) or 'reproduce' in body.lower() or 'expected' in body.lower()
 
+    existing = Contribution.objects.filter(external_key=external_key).first()
+
     if action == 'reopened':
-        existing = Contribution.objects.filter(external_key=external_key).first()
-        if existing and existing.contribution_type == 'accepted_issue_resolution':
+        res_existing = Contribution.objects.filter(external_key=f"issue_res:{repo_id}:{issue_num}").first()
+        if res_existing and res_existing.verification_status == 'verified':
+            reverse_contribution_score(res_existing, reason='Linked issue reopened.')
+        if existing and existing.contribution_type == 'accepted_issue_resolution' and existing.verification_status == 'verified':
             reverse_contribution_score(existing, reason='Issue reopened.')
+        elif existing and existing.verification_status == 'rejected':
+            existing.verification_status = 'pending'
+            existing.save(update_fields=['verification_status', 'updated_at'])
         return existing
 
     if action == 'closed':
         reason_state = issue.get('state_reason')
         if reason_state in ('not_planned', 'duplicate'):
-            Contribution.objects.filter(external_key=external_key).update(verification_status='rejected')
-            return None
-        # Verify accepted bug report / issue resolution only if closed as completed
-        existing = Contribution.objects.filter(external_key=external_key).first()
+            if existing:
+                if existing.verification_status == 'verified':
+                    reverse_contribution_score(existing, reason=f'Issue closed as {reason_state}.')
+                elif existing.verification_status != 'reversed':
+                    existing.verification_status = 'rejected'
+                    existing.save(update_fields=['verification_status', 'updated_at'])
+            return existing
+        # Verify accepted bug report only if closed as completed
         if existing and existing.verification_status == 'pending' and is_bug and len(body) >= min_bug_chars and not identity.is_bot:
             existing.verification_status = 'verified'
             existing.verified_at = timezone.now()
@@ -429,7 +487,10 @@ def process_issue_event(
             return existing
         return existing
 
-    # Opened / labeled
+    if existing and existing.verification_status == 'reversed':
+        return existing
+
+    # Opened / labeled / edited
     if identity.is_bot:
         status = 'rejected'
         suspicious = True
@@ -438,7 +499,7 @@ def process_issue_event(
         status = 'pending'
         suspicious = False
         reason = ''
-    elif _check_daily_burst(
+    elif (not existing or existing.verification_status != 'verified') and _check_daily_burst(
         identity,
         repo_full_name,
         ['meaningful_bug_report'],
@@ -458,7 +519,7 @@ def process_issue_event(
         body_length=len(body),
     )
 
-    contribution, _ = Contribution.objects.update_or_create(
+    contribution, created = Contribution.objects.update_or_create(
         external_key=external_key,
         defaults={
             'identity': identity,
@@ -484,7 +545,137 @@ def process_issue_event(
     )
 
     if status == 'verified':
-        _create_verified_notification(contribution)
+        if created or not existing or existing.verification_status != 'verified':
+            _create_verified_notification(contribution)
+        award_contribution_score(contribution)
+
+    return contribution
+
+
+@transaction.atomic
+def process_issue_comment_event(
+    *,
+    action: str,
+    comment: dict,
+    issue: dict,
+    repo_payload: dict,
+    source: str = 'webhook',
+) -> Contribution | None:
+    """Process issue_comment events safely without allowing unlimited comment farming."""
+    commenter = comment.get('user') or {}
+    if not commenter.get('id') or not comment.get('id'):
+        return None
+
+    repo = _match_repository(repo_payload)
+    repo_full_name = repo.full_name if repo else repo_payload.get('full_name', '')
+    repo_id = repo.github_id if repo else repo_payload.get('id') or repo_full_name
+    ext_key = f"issue_comment:{repo_id}:{comment.get('id')}"
+
+    existing = Contribution.objects.filter(external_key=ext_key).first()
+    if action == 'deleted':
+        if existing:
+            if existing.verification_status == 'verified':
+                reverse_contribution_score(existing, reason='Issue comment deleted.')
+            elif existing.verification_status != 'reversed':
+                existing.verification_status = 'rejected'
+                existing.save(update_fields=['verification_status', 'updated_at'])
+        return existing
+
+    # Only PR-conversation comments from non-authors with substantial technical content can be considered
+    is_pr_comment = 'pull_request' in issue
+    issue_author = issue.get('user') or {}
+    if not is_pr_comment or (issue_author.get('id') and int(commenter['id']) == int(issue_author['id'])):
+        return None
+
+    body = (comment.get('body') or '').strip()
+    min_chars = int(get_scoring_config().get('anti_abuse', {}).get('min_substantive_review_chars', 40))
+    if len(body) < min_chars:
+        return None
+
+    synthetic_review = {
+        'id': f"ic-{comment.get('id')}",
+        'user': commenter,
+        'state': 'commented',
+        'body': body,
+        'html_url': comment.get('html_url', ''),
+        'submitted_at': comment.get('created_at'),
+    }
+    return process_pull_request_review_event(
+        action='submitted',
+        review=synthetic_review,
+        pr=issue,
+        repo_payload=repo_payload,
+        source=source,
+    )
+
+
+@transaction.atomic
+def process_release_event(
+    *,
+    action: str,
+    release: dict,
+    repo_payload: dict,
+    source: str = 'webhook',
+) -> Contribution | None:
+    """Process published GitHub releases for verified_release_contribution scoring."""
+    if action not in ('published', 'released') or release.get('draft'):
+        return None
+    author = release.get('author') or {}
+    if not author.get('id') or not release.get('id'):
+        return None
+
+    identity = resolve_or_create_github_identity(
+        github_user_id=author['id'],
+        username=author.get('login', f"user-{author['id']}"),
+        avatar_url=author.get('avatar_url', ''),
+        profile_url=author.get('html_url', ''),
+        account_type=author.get('type', 'User'),
+    )
+    repo = _match_repository(repo_payload)
+    repo_full_name = repo.full_name if repo else repo_payload.get('full_name', '')
+    repo_id = repo.github_id if repo else repo_payload.get('id') or repo_full_name
+    language = (repo.language if repo else repo_payload.get('language')) or ''
+    topics = (repo.topics if repo else repo_payload.get('topics')) or []
+    ext_key = f"release:{repo_id}:{release.get('id')}"
+
+    existing = Contribution.objects.filter(external_key=ext_key).first()
+    if existing and existing.verification_status == 'reversed':
+        return existing
+
+    status = 'rejected' if identity.is_bot else 'verified'
+    tag = release.get('tag_name') or release.get('name') or 'Release'
+    body = (release.get('body') or '').strip()
+
+    contribution, created = Contribution.objects.update_or_create(
+        external_key=ext_key,
+        defaults={
+            'identity': identity,
+            'repository': repo,
+            'repository_full_name': repo_full_name,
+            'repository_language': language,
+            'repository_topics': topics,
+            'contribution_type': 'verified_release_contribution',
+            'verification_status': status,
+            'source': source,
+            'title': f"Release {tag}: {release.get('name') or tag}"[:500],
+            'description': body[:4000],
+            'github_url': release.get('html_url', ''),
+            'suspicious_flag': identity.is_bot,
+            'suspicious_reason': 'Automated bot account.' if identity.is_bot else '',
+            'complexity_score': calculate_contribution_complexity(
+                contribution_type='verified_release_contribution',
+                body_length=len(body),
+            ),
+            'repository_significance': calculate_repository_significance(repo, repo_payload),
+            'metadata': {'tag_name': tag, 'prerelease': bool(release.get('prerelease'))},
+            'occurred_at': _parse_dt(release.get('published_at') or release.get('created_at')),
+            'verified_at': timezone.now() if status == 'verified' else None,
+        },
+    )
+
+    if status == 'verified':
+        if created or not existing or existing.verification_status != 'verified':
+            _create_verified_notification(contribution)
         award_contribution_score(contribution)
 
     return contribution
@@ -511,13 +702,21 @@ def process_push_event(*, payload: dict, source: str = 'webhook') -> list[Contri
         account_type=sender.get('type', 'User'),
     )
 
+    merged_prs = Contribution.objects.filter(
+        repository_full_name=repo_full_name,
+        is_merged=True,
+    ).only('commit_sha', 'metadata')
+    merged_shas = set()
+    for pr_c in merged_prs:
+        if pr_c.commit_sha:
+            merged_shas.add(pr_c.commit_sha)
+        for s in (pr_c.metadata or {}).get('commit_shas') or []:
+            merged_shas.add(s)
+
     created_records = []
     for commit in (payload.get('commits') or [])[:20]:
         sha = commit.get('id')
-        if not sha:
-            continue
-        # Prevent duplicate reward/tracking if commit is already associated with a merged PR
-        if Contribution.objects.filter(commit_sha=sha, is_merged=True).exists():
+        if not sha or sha in merged_shas:
             continue
 
         ext_key = f"commit:{repo_id}:{sha}"

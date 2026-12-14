@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { fetchGitHubProfile, fetchReputationNotifications, markReputationNotificationsRead } from '../../api';
 import { useAuth } from '../../contexts/auth';
 import { useApp } from '../../contexts/app';
 import SiteFooter from '../SiteFooter';
@@ -69,8 +70,32 @@ export default function AppShell({ children, title, subtitle, actions }) {
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [ghStatus, setGhStatus] = useState({ connected: false, username: '' });
+  const [repNotifs, setRepNotifs] = useState([]);
+  const [repUnread, setRepUnread] = useState(0);
   const notifRef = useRef(null);
   const accountRef = useRef(null);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    fetchGitHubProfile()
+      .then((res) => {
+        if (active) setGhStatus({ connected: !!res.connected, username: res.developer?.username || '' });
+      })
+      .catch(() => {});
+    fetchReputationNotifications()
+      .then((res) => {
+        if (active) {
+          setRepNotifs(res.results || []);
+          setRepUnread(res.unread_count || 0);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   useEffect(() => {
     const onPointerDown = (e) => {
@@ -224,14 +249,25 @@ export default function AppShell({ children, title, subtitle, actions }) {
         </button>
 
         {(!sidebarCollapsed || isMobile) && (
-          <div className="rr-gh-status" title="Crawler uses server GitHub App; personal GitHub OAuth is not configured">
+          <Link
+            to="/reputation"
+            className="rr-gh-status"
+            onClick={() => isMobile && setMobileNavOpen(false)}
+            title={user && ghStatus.connected ? `Connected as @${ghStatus.username}` : 'Connect GitHub for reputation tracking'}
+          >
             <IconGitHub size={14} />
             <div className="rr-gh-status-text">
               <span>GitHub Sync</span>
-              <small>{user ? 'App active · OAuth not linked' : 'Public catalog · Sign in for alerts'}</small>
+              <small>
+                {!user
+                  ? 'Public catalog · Sign in'
+                  : ghStatus.connected
+                    ? `@${ghStatus.username} linked`
+                    : 'Link GitHub for XP'}
+              </small>
             </div>
-            <span className={`rr-status-dot ${user ? 'is-online' : ''}`} />
-          </div>
+            <span className={`rr-status-dot ${user && ghStatus.connected ? 'is-online' : ''}`} />
+          </Link>
         )}
       </div>
     </div>
@@ -278,11 +314,17 @@ export default function AppShell({ children, title, subtitle, actions }) {
           </div>
 
           <div className="rr-topbar-right">
-            <div className="rr-status-chip" title="GitHub App crawler active; personal GitHub OAuth is not connected">
+            <Link
+              to="/reputation"
+              className="rr-status-chip"
+              title={user && ghStatus.connected ? `Connected as @${ghStatus.username}` : 'GitHub Index & Reputation'}
+            >
               <IconGitHub size={14} />
               <span className="rr-status-dot is-online" />
-              <span className="rr-status-chip-label">GitHub Index</span>
-            </div>
+              <span className="rr-status-chip-label">
+                {user && ghStatus.connected ? `@${ghStatus.username}` : 'GitHub Index'}
+              </span>
+            </Link>
 
             <div className="rr-popover-wrap" ref={notifRef}>
               <button
@@ -293,18 +335,35 @@ export default function AppShell({ children, title, subtitle, actions }) {
                 aria-expanded={notifOpen}
               >
                 <IconBell size={16} />
-                {notifications.length > 0 && <span className="rr-notif-badge">{notifications.length}</span>}
+                {(notifications.length + repUnread) > 0 && (
+                  <span className="rr-notif-badge">{notifications.length + repUnread}</span>
+                )}
               </button>
 
               {notifOpen && (
                 <div className="rr-popover rr-notif-popover">
                   <div className="rr-popover-head">
-                    <strong>Watched Repo Alerts</strong>
-                    {user && <span className="rr-mono">{starredRepos.length} watched</span>}
+                    <strong>Notifications</strong>
+                    {user && repUnread > 0 && (
+                      <button
+                        type="button"
+                        className="rr-btn rr-btn-ghost rr-btn-sm"
+                        onClick={() => {
+                          markReputationNotificationsRead()
+                            .then(() => {
+                              setRepNotifs((prev) => prev.map((x) => ({ ...x, is_read: true })));
+                              setRepUnread(0);
+                            })
+                            .catch(() => {});
+                        }}
+                      >
+                        Mark read
+                      </button>
+                    )}
                   </div>
                   {!user ? (
                     <div className="rr-popover-empty">
-                      <p>Sign in and star repositories to track recent issues here.</p>
+                      <p>Sign in to view reputation alerts and watched repository issues.</p>
                       <button
                         type="button"
                         className="rr-btn rr-btn-primary rr-btn-sm"
@@ -316,12 +375,28 @@ export default function AppShell({ children, title, subtitle, actions }) {
                         Sign in
                       </button>
                     </div>
-                  ) : notifications.length === 0 ? (
+                  ) : notifications.length === 0 && repNotifs.length === 0 ? (
                     <div className="rr-popover-empty">
-                      <p>No recent issues from your starred repositories in the last 5 days.</p>
+                      <p>No recent reputation updates or watched repository issues.</p>
                     </div>
                   ) : (
                     <div className="rr-popover-list">
+                      {repNotifs.slice(0, 5).map((n) => (
+                        <button
+                          key={`rep-${n.id}`}
+                          type="button"
+                          className="rr-popover-item"
+                          onClick={() => {
+                            setNotifOpen(false);
+                            navigate('/reputation');
+                          }}
+                        >
+                          <span className="rr-mono rr-popover-repo">
+                            {n.kind.replaceAll('_', ' ')}{!n.is_read ? ' · NEW' : ''}
+                          </span>
+                          <span className="rr-popover-title">{n.title}</span>
+                        </button>
+                      ))}
                       {notifications.map((n) => (
                         <button
                           key={n.id}

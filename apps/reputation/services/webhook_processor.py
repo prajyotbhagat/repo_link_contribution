@@ -8,10 +8,12 @@ from apps.crawler.github_app import GitHubAppAuth
 from apps.repositories.models import Repository
 from apps.reputation.models import GitHubInstallation, WebhookEvent
 from apps.reputation.services.verification import (
+    process_issue_comment_event,
     process_issue_event,
     process_pull_request_event,
     process_pull_request_review_event,
     process_push_event,
+    process_release_event,
 )
 
 logger = logging.getLogger(__name__)
@@ -23,6 +25,7 @@ SUPPORTED_WEBHOOK_EVENTS = {
     'issues',
     'issue_comment',
     'push',
+    'release',
     'installation',
     'installation_repositories',
     'ping',
@@ -46,6 +49,13 @@ def verify_github_signature(raw_body: bytes, signature_header: str, secret: str 
 
 def _fetch_pr_validation_context(repo_full_name: str, pr_number: int, installation_id: int | None):
     """Best-effort live GitHub API check so merged PR state & changed files are validated."""
+    if not installation_id and repo_full_name:
+        inst = GitHubInstallation.objects.filter(
+            is_active=True,
+            installed_repositories__full_name__iexact=repo_full_name,
+        ).first()
+        if inst:
+            installation_id = inst.installation_id
     auth = GitHubAppAuth(installation_id=installation_id) if installation_id else GitHubAppAuth()
     if not auth.configured:
         return None, []
@@ -69,6 +79,38 @@ def _fetch_pr_validation_context(repo_full_name: str, pr_number: int, installati
     except Exception:
         logger.warning('Could not validate PR #%s on %s via GitHub API', pr_number, repo_full_name, exc_info=True)
         return None, []
+
+
+def revalidate_pr_contribution(contribution) -> bool:
+    """Re-validate an under_review webhook PR against the live GitHub API."""
+    if not contribution.github_number or not contribution.repository_full_name:
+        return False
+    verified_pr, changed_files = _fetch_pr_validation_context(
+        contribution.repository_full_name,
+        contribution.github_number,
+        None,
+    )
+    if not verified_pr:
+        return False
+    repo_payload = dict((verified_pr.get('base') or {}).get('repo') or {})
+    if not repo_payload.get('full_name'):
+        repo_payload['full_name'] = contribution.repository_full_name
+    if not repo_payload.get('id'):
+        if contribution.repository_id and contribution.repository:
+            repo_payload['id'] = contribution.repository.github_id
+        elif contribution.external_key.startswith('pr:'):
+            parts = contribution.external_key.split(':', 2)
+            if len(parts) == 3 and parts[1].isdigit():
+                repo_payload['id'] = int(parts[1])
+    updated = process_pull_request_event(
+        action='closed' if verified_pr.get('state') == 'closed' else 'synchronize',
+        pr=verified_pr,
+        repo_payload=repo_payload,
+        source='webhook',
+        changed_files_list=changed_files,
+        live_validated=True,
+    )
+    return bool(updated and updated.verification_status == 'verified')
 
 
 def _upsert_installation(installation_payload: dict, repositories_list: list[dict] | None = None, active: bool = True):
@@ -208,8 +250,26 @@ def process_webhook_event(event: WebhookEvent) -> str:
             event.status = 'processed'
 
         elif etype == 'issue_comment':
-            # Tracked without unlimited comment XP; ignored for direct scoring unless linked to issue review
-            event.status = 'ignored'
+            comment = payload.get('comment') or {}
+            issue = payload.get('issue') or {}
+            process_issue_comment_event(
+                action=action,
+                comment=comment,
+                issue=issue,
+                repo_payload=repo_payload,
+                source='webhook',
+            )
+            event.status = 'processed'
+
+        elif etype == 'release':
+            release = payload.get('release') or {}
+            process_release_event(
+                action=action,
+                release=release,
+                repo_payload=repo_payload,
+                source='webhook',
+            )
+            event.status = 'processed'
 
         elif etype == 'push':
             process_push_event(payload=payload, source='webhook')

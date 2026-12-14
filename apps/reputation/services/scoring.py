@@ -181,6 +181,8 @@ def rebuild_developer_reputation(identity: GitHubIdentity) -> DeveloperReputatio
     rep.topic_xp = topic_xp
     rep.last_verified_contribution_at = last_verified
     rep.save()
+    # Keep reverse OneToOne cache on the passed identity instance fresh
+    identity.reputation = rep
 
     if rep.level > prev_level:
         ReputationNotification.objects.create(

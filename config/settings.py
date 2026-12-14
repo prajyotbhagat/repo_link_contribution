@@ -202,6 +202,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'reputation.sync_all_connected_identities',
         'schedule': crontab(minute='*/30'),
     },
+    'reputation-reconcile-pending': {
+        'task': 'reputation.reconcile_pending_contributions',
+        'schedule': crontab(minute=45),
+    },
     'reputation-refresh-time-windows-daily': {
         'task': 'reputation.refresh_all_reputations_and_snapshots',
         'schedule': crontab(hour=0, minute=15),

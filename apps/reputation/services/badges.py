@@ -1,7 +1,29 @@
 from datetime import timedelta
+from django.conf import settings
 from django.utils import timezone
 from apps.repositories.models import RepositoryClaim
 from apps.reputation.models import Contribution, DeveloperBadge, ReputationNotification
+
+DEFAULT_BADGE_THRESHOLDS = {
+    'first_merged_pr': {'merged_prs': 1},
+    'ten_merged_prs': {'merged_prs': 10},
+    'fifty_verified_contributions': {'verified_contributions': 50},
+    'documentation_champion': {'docs_prs': 3},
+    'bug_hunter': {'bug_reports': 3},
+    'open_source_maintainer': {'reviews': 10},
+    'consistent_contributor': {'distinct_weeks_90d': 4},
+    'multi_language_developer': {'distinct_languages': 3},
+}
+
+
+def get_badge_thresholds() -> dict:
+    configured = getattr(settings, 'REPUTATION_BADGE_CONFIG', {}) or {}
+    merged = {k: dict(v) for k, v in DEFAULT_BADGE_THRESHOLDS.items()}
+    for slug, overrides in configured.items():
+        if slug in merged and isinstance(overrides, dict):
+            merged[slug].update(overrides)
+    return merged
+
 
 BADGE_CATALOG = [
     {
@@ -55,11 +77,8 @@ BADGE_CATALOG = [
 ]
 
 
-def evaluate_and_award_badges(identity, reputation) -> list[DeveloperBadge]:
-    """Evaluate all configurable badge criteria and award any newly earned badges."""
-    if identity.is_bot:
-        return []
-
+def _compute_badge_checks(identity, reputation) -> dict:
+    thresholds = get_badge_thresholds()
     verified_qs = Contribution.objects.filter(identity=identity, verification_status='verified')
     bug_reports = verified_qs.filter(
         contribution_type__in=['meaningful_bug_report', 'accepted_issue_resolution']
@@ -77,41 +96,78 @@ def evaluate_and_award_badges(identity, reputation) -> list[DeveloperBadge]:
 
     distinct_languages = len([k for k, v in (reputation.language_xp or {}).items() if k and v > 0])
 
-    checks = {
+    t_first = int(thresholds['first_merged_pr']['merged_prs'])
+    t_ten = int(thresholds['ten_merged_prs']['merged_prs'])
+    t_fifty = int(thresholds['fifty_verified_contributions']['verified_contributions'])
+    t_docs = int(thresholds['documentation_champion']['docs_prs'])
+    t_bugs = int(thresholds['bug_hunter']['bug_reports'])
+    t_revs = int(thresholds['open_source_maintainer']['reviews'])
+    t_weeks = int(thresholds['consistent_contributor']['distinct_weeks_90d'])
+    t_langs = int(thresholds['multi_language_developer']['distinct_languages'])
+
+    return {
         'first_merged_pr': (
-            reputation.merged_prs_count >= 1,
-            {'merged_prs_count': reputation.merged_prs_count},
+            reputation.merged_prs_count >= t_first,
+            {'merged_prs_count': reputation.merged_prs_count, 'target': t_first},
         ),
         'ten_merged_prs': (
-            reputation.merged_prs_count >= 10,
-            {'merged_prs_count': reputation.merged_prs_count},
+            reputation.merged_prs_count >= t_ten,
+            {'merged_prs_count': reputation.merged_prs_count, 'target': t_ten},
         ),
         'fifty_verified_contributions': (
-            reputation.verified_contributions_count >= 50,
-            {'verified_contributions_count': reputation.verified_contributions_count},
+            reputation.verified_contributions_count >= t_fifty,
+            {'verified_contributions_count': reputation.verified_contributions_count, 'target': t_fifty},
         ),
         'documentation_champion': (
-            reputation.docs_prs_count >= 3,
-            {'docs_prs_count': reputation.docs_prs_count},
+            reputation.docs_prs_count >= t_docs,
+            {'docs_prs_count': reputation.docs_prs_count, 'target': t_docs},
         ),
         'bug_hunter': (
-            bug_reports >= 3,
-            {'bug_contributions_count': bug_reports},
+            bug_reports >= t_bugs,
+            {'bug_contributions_count': bug_reports, 'target': t_bugs},
         ),
         'open_source_maintainer': (
-            is_approved_maintainer or reputation.reviews_count >= 10,
-            {'approved_claim': is_approved_maintainer, 'reviews_count': reputation.reviews_count},
+            is_approved_maintainer or reputation.reviews_count >= t_revs,
+            {'approved_claim': is_approved_maintainer, 'reviews_count': reputation.reviews_count, 'target': t_revs},
         ),
         'consistent_contributor': (
-            len(distinct_weeks) >= 4,
-            {'distinct_weeks_90d': len(distinct_weeks)},
+            len(distinct_weeks) >= t_weeks,
+            {'distinct_weeks_90d': len(distinct_weeks), 'target': t_weeks},
         ),
         'multi_language_developer': (
-            distinct_languages >= 3,
-            {'distinct_languages': distinct_languages},
+            distinct_languages >= t_langs,
+            {'distinct_languages': distinct_languages, 'target': t_langs},
         ),
     }
 
+
+def get_badge_catalog(identity, reputation) -> list[dict]:
+    """Return full badge catalog with earned state and progress snapshot."""
+    earned = {b.slug: b for b in DeveloperBadge.objects.filter(identity=identity)}
+    checks = _compute_badge_checks(identity, reputation)
+    catalog = []
+    for meta in BADGE_CATALOG:
+        slug = meta['slug']
+        badge_obj = earned.get(slug)
+        _, snapshot = checks[slug]
+        catalog.append({
+            'slug': slug,
+            'name': meta['name'],
+            'description': meta['description'],
+            'tier': meta['tier'],
+            'earned': badge_obj is not None,
+            'awarded_at': badge_obj.awarded_at if badge_obj else None,
+            'progress': snapshot,
+        })
+    return catalog
+
+
+def evaluate_and_award_badges(identity, reputation) -> list[DeveloperBadge]:
+    """Evaluate all configurable badge criteria and award any newly earned badges."""
+    if identity.is_bot:
+        return []
+
+    checks = _compute_badge_checks(identity, reputation)
     existing_slugs = set(
         DeveloperBadge.objects.filter(identity=identity).values_list('slug', flat=True)
     )
