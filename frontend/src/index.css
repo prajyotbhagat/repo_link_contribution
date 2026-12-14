@@ -3529,6 +3529,22 @@ button, input, textarea, select {
   margin: 1.25rem 0 0.5rem;
 }
 
+.rr-oauth-setup-card {
+  max-width: 680px;
+}
+
+.rr-oauth-env-pre {
+  margin: 0.85rem 0;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--cyan);
+  font-size: 0.8rem;
+  overflow-x: auto;
+  line-height: 1.6;
+}
+
 @media (max-width: 900px) {
   .rr-rep-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));

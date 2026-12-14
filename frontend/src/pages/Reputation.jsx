@@ -750,6 +750,28 @@ export function ReputationDashboard() {
           unreadCount={unreadCount}
           onMarkAllRead={handleMarkAllRead}
         />
+      ) : !profileState.oauthConfigured ? (
+        <article className="rr-rep-panel rr-oauth-setup-card">
+          <div className="rr-rep-panel-head">
+            <h2><IconGitHub size={16} /> GitHub OAuth Setup Required</h2>
+            <span className="rr-status-pill st-under_review">Not Configured</span>
+          </div>
+          <p className="rr-muted-copy">
+            Your backend server does not have GitHub OAuth credentials configured yet. Add a GitHub OAuth App to your <code>.env</code> file and restart Django:
+          </p>
+          <pre className="rr-oauth-env-pre rr-mono">{`GITHUB_OAUTH_CLIENT_ID=your_client_id
+GITHUB_OAUTH_CLIENT_SECRET=your_client_secret
+GITHUB_OAUTH_REDIRECT_URI=http://localhost:8000/api/github/callback/
+GITHUB_OAUTH_SUCCESS_URL=http://localhost:5173/#/reputation?github=connected`}</pre>
+          <p className="rr-muted-copy">
+            In GitHub Developer Settings → OAuth Apps, set the Authorization callback URL to match <code>GITHUB_OAUTH_REDIRECT_URI</code>.
+          </p>
+          <div style={{ marginTop: '0.85rem' }}>
+            <Button variant="outline" size="sm" onClick={loadDashboard}>
+              <IconRefresh size={14} /> Re-check Configuration
+            </Button>
+          </div>
+        </article>
       ) : (
         <EmptyState
           icon={<IconGitHub size={28} />}
