@@ -130,7 +130,7 @@ export default function RadarWidget() {
   const [minimized, setMinimized] = useState(Boolean(savedPrefs.minimized));
   const [hidden, setHidden] = useState(Boolean(savedPrefs.hidden));
   const [tab, setTab] = useState('chat');
-  const [pos, setPos] = useState(() => savedPrefs.position || null);
+  const [soundMuted, setSoundMuted] = useState(Boolean(savedPrefs.sound_muted));
 
   const [expression, setExpression] = useState('idle');
   const [bubble, setBubble] = useState('');
@@ -150,9 +150,9 @@ export default function RadarWidget() {
 
   const bubbleTimerRef = useRef(null);
   const exprTimerRef = useRef(null);
-  const dragStateRef = useRef(null);
   const listEndRef = useRef(null);
   const hasGreetedRef = useRef(false);
+  const audioContextRef = useRef(null);
   const messageSequenceRef = useRef(0);
 
   const nextMessageId = useCallback((role) => {
@@ -164,6 +164,32 @@ export default function RadarWidget() {
     const next = { ...readPrefs(), ...patch };
     writePrefs(next);
   }, []);
+
+  // Audio is initiated only from a user gesture; browsers can safely block it
+  // without affecting Radar's visual feedback.
+  const playPurr = useCallback(() => {
+    if (soundMuted) return;
+    try {
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (!Context) return;
+      const context = audioContextRef.current || new Context();
+      audioContextRef.current = context;
+      if (context.state === 'suspended') context.resume().catch(() => {});
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, context.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.025, context.currentTime + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.7);
+      const oscillator = context.createOscillator();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(34, context.currentTime);
+      oscillator.frequency.linearRampToValueAtTime(42, context.currentTime + 0.35);
+      oscillator.connect(gain).connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.72);
+    } catch {
+      // Sound is an optional enhancement.
+    }
+  }, [soundMuted]);
 
   const showReaction = useCallback((nextExpr, nextBubble, duration = 4800) => {
     setExpression(nextExpr || 'happy');
@@ -201,6 +227,9 @@ export default function RadarWidget() {
           if (typeof prof.widget_preferences.hidden === 'boolean') {
             setHidden(prof.widget_preferences.hidden);
           }
+          if (typeof prof.widget_preferences.sound_muted === 'boolean') {
+            setSoundMuted(prof.widget_preferences.sound_muted);
+          }
         }
       }
       if (hist && Array.isArray(hist.messages) && hist.messages.length > 0) {
@@ -235,10 +264,18 @@ export default function RadarWidget() {
     if (hasGreetedRef.current || hidden) return;
     hasGreetedRef.current = true;
     const t = setTimeout(() => {
+      const greetings = [
+        'Purrrrr... Hey there! Welcome back! 🐾',
+        'Meow! Ready to discover something awesome?',
+        'Prrrr... Let’s find your next open-source project!',
+        'Hey human! What are we building today?',
+        'Purr... Need help finding a good first issue?',
+      ];
+      showReaction('happy', greetings[Math.floor(Math.random() * greetings.length)], 6500);
       emitRadarEvent(RADAR_EVENTS.VISIT, { page: location.pathname });
     }, 900);
     return () => clearTimeout(t);
-  }, [hidden, location.pathname]);
+  }, [hidden, location.pathname, showReaction]);
 
   // Subscribe to centralized Radar event bus
   useEffect(() => {
@@ -380,55 +417,6 @@ export default function RadarWidget() {
     }
   };
 
-  // Dragging logic (pointer events, ignores button/input targets)
-  const onPointerDownDrag = (e) => {
-    if (e.target.closest('button, input, textarea, a')) return;
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    const el = e.currentTarget.closest('.rr-radar-root');
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    dragStateRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      origLeft: rect.left,
-      origTop: rect.top,
-      width: rect.width,
-      height: rect.height,
-      moved: false,
-    };
-
-    const onMove = (moveEv) => {
-      const st = dragStateRef.current;
-      if (!st) return;
-      const dx = moveEv.clientX - st.startX;
-      const dy = moveEv.clientY - st.startY;
-      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) st.moved = true;
-      const maxLeft = Math.max(8, window.innerWidth - st.width - 8);
-      const maxTop = Math.max(8, window.innerHeight - st.height - 8);
-      const nextPos = {
-        left: Math.min(maxLeft, Math.max(8, st.origLeft + dx)),
-        top: Math.min(maxTop, Math.max(8, st.origTop + dy)),
-      };
-      setPos(nextPos);
-    };
-
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      const st = dragStateRef.current;
-      dragStateRef.current = null;
-      if (st?.moved) {
-        setPos((current) => {
-          if (current) persistPrefs({ position: current });
-          return current;
-        });
-      }
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
-
   const toggleHidden = (nextHidden) => {
     setHidden(nextHidden);
     if (nextHidden) setOpen(false);
@@ -446,10 +434,6 @@ export default function RadarWidget() {
       updateCompanionProfile({ widget_preferences: { collapsed: nextMin } }).catch(() => {});
     }
   };
-
-  const rootStyle = pos
-    ? { left: `${pos.left}px`, top: `${pos.top}px`, right: 'auto', bottom: 'auto' }
-    : undefined;
 
   // When hidden, render a tiny unobtrusive pet-house launcher at bottom-right
   if (hidden) {
@@ -470,7 +454,7 @@ export default function RadarWidget() {
   const earnedSlugs = new Set((profile?.achievements || []).map((a) => a.slug));
 
   return (
-    <div className="rr-radar-root" style={rootStyle}>
+    <div className="rr-radar-root">
       {/* Expanded Chat & Companion Drawer */}
       {open && (
         <section
@@ -478,7 +462,7 @@ export default function RadarWidget() {
           role="dialog"
           aria-label="Radar AI Coding Companion"
         >
-          <header className="rr-radar-panel-head" onPointerDown={onPointerDownDrag}>
+          <header className="rr-radar-panel-head">
             <div className="rr-radar-head-id">
               <RadarSprite expression={expression} size={42} />
               <div>
@@ -717,18 +701,6 @@ export default function RadarWidget() {
                 <button type="button" className="rr-btn rr-btn-outline rr-btn-sm" onClick={handleClearHistory}>
                   Clear chat history
                 </button>
-                {pos && (
-                  <button
-                    type="button"
-                    className="rr-btn rr-btn-outline rr-btn-sm"
-                    onClick={() => {
-                      setPos(null);
-                      persistPrefs({ position: null });
-                    }}
-                  >
-                    Reset widget position
-                  </button>
-                )}
               </div>
             </div>
           )}
@@ -737,7 +709,7 @@ export default function RadarWidget() {
 
       {/* Speech Bubble + Draggable Floating Octocat Character */}
       {!open && (
-        <div className="rr-radar-launcher-wrap" onPointerDown={onPointerDownDrag}>
+        <div className="rr-radar-launcher-wrap">
           {bubble && !minimized && (
             <div className="rr-radar-bubble" role="status">
               <span>{bubble}</span>
@@ -782,12 +754,12 @@ export default function RadarWidget() {
                 type="button"
                 className="rr-radar-pet-btn"
                 onClick={() => {
-                  if (dragStateRef.current?.moved) return;
                   setOpen(true);
                   setExpression('happy');
+                  playPurr();
                 }}
                 aria-label="Chat with Radar Octocat"
-                title="Click to chat with Radar · Drag to move"
+                title="Click to chat with Radar"
               >
                 <RadarSprite expression={expression} size={74} />
               </button>
@@ -807,6 +779,19 @@ export default function RadarWidget() {
                   onClick={() => toggleHidden(true)}
                 >
                   ×
+                </button>
+                <button
+                  type="button"
+                  aria-label={soundMuted ? 'Enable Radar sounds' : 'Mute Radar sounds'}
+                  title={soundMuted ? 'Enable sounds' : 'Mute sounds'}
+                  onClick={() => {
+                    const next = !soundMuted;
+                    setSoundMuted(next);
+                    persistPrefs({ sound_muted: next });
+                    if (user) updateCompanionProfile({ widget_preferences: { sound_muted: next } }).catch(() => {});
+                  }}
+                >
+                  {soundMuted ? '🔇' : '🔊'}
                 </button>
               </div>
             </div>
