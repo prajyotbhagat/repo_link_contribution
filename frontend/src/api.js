@@ -235,3 +235,20 @@ export const disconnectGitHub = () =>
   apiFetch('/github/connect/', { method: 'POST', body: JSON.stringify({ disconnect: true }) });
 export const syncGitHub = (backfill = false) =>
   apiFetch('/github/sync/', { method: 'POST', body: JSON.stringify({ backfill }) });
+
+export const fetchCompanionProfile = () => apiFetch('/companion/profile/');
+export const updateCompanionProfile = (data) =>
+  apiFetch('/companion/profile/', { method: 'PATCH', body: JSON.stringify(data) });
+export const fetchCompanionHistory = () => apiFetch('/companion/chat/');
+export const clearCompanionHistory = () =>
+  apiFetch('/companion/chat/', { method: 'DELETE' });
+export const sendCompanionChat = ({ message, context = {}, history = [] }) =>
+  apiFetch('/companion/chat/', {
+    method: 'POST',
+    body: JSON.stringify({ message, context, history }),
+  });
+export const sendCompanionEvent = ({ event_type, target_id = '', metadata = {} }) =>
+  apiFetch('/companion/event/', {
+    method: 'POST',
+    body: JSON.stringify({ event_type, target_id, metadata }),
+  });

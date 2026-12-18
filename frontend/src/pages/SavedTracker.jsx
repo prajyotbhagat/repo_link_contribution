@@ -7,6 +7,7 @@ import AppShell from '../components/ui/AppShell';
 import RepoCard from '../components/ui/RepoCard';
 import { Button, EmptyState, ErrorState } from '../components/ui/Primitives';
 import { IconFolder, IconPlus } from '../components/ui/Icons';
+import { emitRadarEvent, RADAR_EVENTS } from '../utils/radarEvents';
 
 export default function SavedTracker({ initial = 'saved' }) {
   const { user } = useAuth();
@@ -53,6 +54,11 @@ export default function SavedTracker({ initial = 'saved' }) {
   const move = async (item, status) => {
     try {
       await updateSavedIssue(item.id, { status });
+      if (status === 'in_progress') {
+        emitRadarEvent(RADAR_EVENTS.CONTRIBUTION_START, { targetId: String(item.issue?.id || item.id) });
+      } else if (status === 'merged') {
+        emitRadarEvent(RADAR_EVENTS.CONTRIBUTION_COMPLETE, { targetId: String(item.issue?.id || item.id) });
+      }
       addToast(`Issue moved to ${status.replace('_', ' ')}.`, 'success');
       load();
     } catch (e) {

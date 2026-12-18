@@ -32,7 +32,10 @@
    - Users can star/watch repositories to receive formatted HTML email notifications containing AI summaries and learning guides when new issues arrive.
 9. **Continuous Background Synchronization**
    - Uses **Celery**, **Celery Beat**, and **Redis** to crawl repositories daily (`crawler.run_all_categories` at `13:15` `Asia/Kolkata`), sync connected GitHub developer activity every 30 minutes (`reputation.sync_all_connected_identities`), reconcile unverified webhook PRs hourly (`reputation.reconcile_pending_contributions`), and refresh rolling reputation windows and leaderboard snapshots daily (`reputation.refresh_all_reputations_and_snapshots`).
-10. **Verified Developer Reputation & Rankings**
+11. **🐱 Radar — Interactive AI Octocat Companion**
+   - Floating, draggable GitHub Octocat virtual pet (`apps/companion` + `RadarWidget`) with 12 animated expressions extracted from the Octocat sprite sheet (`idle`, `happy`, `excited`, `thinking`, `curious`, `sleeping`, `eating`, `walking`, `running`, `celebrating`, `sad`, `love`).
+   - Reacts in real time via a centralized event bus (`radarEvents.js`) when users visit, sign in, search repositories, explore good first issues, open/save repositories, or start/complete contributions, and naps during inactivity.
+   - Grounded, context-aware AI coding assistant powered by Groq + live `Repository`/`Issue` database queries (`/api/companion/chat/`) with persistent memory, personalization toggle, history clearing, pet XP/levels, and achievement badges.
    - Connect a GitHub account through OAuth (`read:user`), anchored to GitHub's immutable numeric user ID rather than a mutable username, with Fernet-encrypted token storage and one-click disconnect/revocation.
    - Accepts signed GitHub App webhooks (`pull_request`, `pull_request_review`, `pull_request_review_comment`, `issues`, `issue_comment`, `push`, `release`, `installation`, `installation_repositories`), stores unique delivery IDs, validates merged PR state through GitHub before awarding points, and processes deliveries asynchronously with retries and dead-letter audit logging.
    - Supplements installed repositories with paginated GitHub GraphQL and REST public contribution sync (strictly skipping private repositories).

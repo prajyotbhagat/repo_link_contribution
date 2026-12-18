@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     'apps.repositories',
     'apps.crawler',
     'apps.reputation',
+    'apps.companion',
 ]
 
 # ──────────────────────────────────────────────────────────────────────────────

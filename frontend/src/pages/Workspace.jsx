@@ -11,6 +11,7 @@ import { useAuth } from '../contexts/auth';
 import { useApp } from '../contexts/app';
 import AppShell from '../components/ui/AppShell';
 import { Button, EmptyState, ErrorState } from '../components/ui/Primitives';
+import { emitRadarEvent, RADAR_EVENTS } from '../utils/radarEvents';
 
 export default function Workspace() {
   const { user } = useAuth();
@@ -69,6 +70,7 @@ export default function Workspace() {
   const add = async (issue) => {
     try {
       await trackContribution({ issue_id: issue.id, status: 'planned' });
+      emitRadarEvent(RADAR_EVENTS.CONTRIBUTION_START, { targetId: String(issue.id) });
       addToast('Added to contribution history.', 'success');
       load();
     } catch (e) {
@@ -79,6 +81,11 @@ export default function Workspace() {
   const setStatus = async (id, status) => {
     try {
       await updateContribution(id, { status });
+      if (status === 'in_progress') {
+        emitRadarEvent(RADAR_EVENTS.CONTRIBUTION_START, { targetId: String(id) });
+      } else if (status === 'merged' || status === 'submitted') {
+        emitRadarEvent(RADAR_EVENTS.CONTRIBUTION_COMPLETE, { targetId: String(id) });
+      }
       addToast(`Updated contribution status to ${status.replace('_', ' ')}.`, 'success');
       load();
     } catch (e) {

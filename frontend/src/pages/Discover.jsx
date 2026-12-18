@@ -7,6 +7,7 @@ import RepoCard from '../components/ui/RepoCard';
 import { Button, Dropdown, EmptyState, ErrorState, SkeletonCard } from '../components/ui/Primitives';
 import { IconRefresh, IconSearch, IconSliders, IconX } from '../components/ui/Icons';
 import { daysSince } from '../utils/repos';
+import { emitRadarEvent, RADAR_EVENTS } from '../utils/radarEvents';
 
 const PAGE_SIZE = 24;
 
@@ -292,6 +293,7 @@ function DiscoverContent({ searchParams, setSearchParams }) {
               setBeginnerOnly(next);
               setVisibleCount(PAGE_SIZE);
               syncParams({ beginner: next });
+              if (next) emitRadarEvent(RADAR_EVENTS.SEARCH_GFI, { targetId: 'beginner-filter' });
             }}
           >
             Beginner Friendly

@@ -3,6 +3,7 @@ import { fetchRepos, starRepo, unstarRepo } from '../api';
 import { useAuth } from './auth';
 import { AppContext } from './app';
 import { computeLanguageStats, computeTopicStats } from '../utils/repos';
+import { emitRadarEvent, RADAR_EVENTS } from '../utils/radarEvents';
 
 const STORAGE_KEYS = {
   theme: 'reporadar:theme',
@@ -170,6 +171,11 @@ export function AppProvider({ children }) {
       writeStorage(STORAGE_KEYS.recent, next);
       return next;
     });
+    emitRadarEvent(RADAR_EVENTS.REPO_OPEN, {
+      targetId: String(repo.id),
+      name: repo.full_name,
+      language: repo.language || '',
+    });
   }, []);
 
   const clearRecentRepos = useCallback(() => {
@@ -185,6 +191,7 @@ export function AppProvider({ children }) {
       writeStorage(STORAGE_KEYS.history, next);
       return next;
     });
+    emitRadarEvent(RADAR_EVENTS.SEARCH, { query: clean, targetId: clean.toLowerCase() });
   }, []);
 
   const clearSearchHistory = useCallback(() => {
@@ -222,6 +229,12 @@ export function AppProvider({ children }) {
             : `Starred ${repo.full_name} for issue notifications.`,
           'success'
         );
+        if (!currentlyStarred) {
+          emitRadarEvent(RADAR_EVENTS.REPO_SAVE, {
+            targetId: String(repo.id),
+            name: repo.full_name,
+          });
+        }
         return !currentlyStarred;
       } catch (err) {
         addToast(err.message || 'Could not update star status.', 'error');

@@ -30,6 +30,7 @@ const LegalPage = lazy(() => import('./pages/LegalPage'));
 const ReputationDashboard = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.ReputationDashboard })));
 const Leaderboard = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.Leaderboard })));
 const PublicDeveloperProfile = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.PublicDeveloperProfile })));
+const RadarWidget = lazy(() => import('./components/radar/RadarWidget'));
 
 function RouteFallback() {
   return (
@@ -92,6 +93,9 @@ export default function App() {
                 <Route path="/privacy" element={<LegalPage type="privacy" />} />
                 <Route path="/terms" element={<LegalPage type="terms" />} />
               </Routes>
+              <Suspense fallback={null}>
+                <RadarWidget />
+              </Suspense>
             </Suspense>
           </HashRouter>
         </AppProvider>

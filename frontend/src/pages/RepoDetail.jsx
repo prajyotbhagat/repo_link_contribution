@@ -29,6 +29,7 @@ import {
   IconUsers,
 } from '../components/ui/Icons';
 import { clampScore, formatCompactNumber, formatRelativeDate } from '../utils/repos';
+import { emitRadarEvent, RADAR_EVENTS } from '../utils/radarEvents';
 
 function issueAge(days) {
   if (days === null || days === undefined) return 'recent';
@@ -124,7 +125,10 @@ function RepoDetailContent({ id }) {
     }
     try {
       if (issue.is_saved) await unsaveIssue(repo.id, issue.id);
-      else await saveIssue(issue.id, 'saved');
+      else {
+        await saveIssue(issue.id, 'saved');
+        emitRadarEvent(RADAR_EVENTS.ISSUE_SAVE, { targetId: String(issue.id), title: issue.title });
+      }
       setIssues((items) => items.map((i) => (i.id === issue.id ? { ...i, is_saved: !issue.is_saved } : i)));
       addToast(issue.is_saved ? 'Removed from saved issues.' : 'Issue saved.', 'success');
     } catch (err) {
@@ -140,6 +144,7 @@ function RepoDetailContent({ id }) {
     try {
       await saveIssue(issue.id, 'in_progress');
       setIssues((items) => items.map((i) => (i.id === issue.id ? { ...i, is_saved: true } : i)));
+      emitRadarEvent(RADAR_EVENTS.CONTRIBUTION_START, { targetId: String(issue.id), title: issue.title });
       addToast('Marked in progress in your tracker.', 'success');
     } catch (err) {
       addToast(err.message, 'error');

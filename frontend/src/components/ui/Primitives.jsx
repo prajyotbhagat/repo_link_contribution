@@ -2,6 +2,7 @@ import { Component, useEffect, useRef, useState } from 'react';
 import { getLanguageColor, getScoreTone } from '../../utils/repos';
 import { useAuth } from '../../contexts/auth';
 import { useApp } from '../../contexts/app';
+import { emitRadarEvent, RADAR_EVENTS } from '../../utils/radarEvents';
 import { IconChevronDown, IconRefresh, IconX, RadarLogo } from './Icons';
 
 export function Button({
@@ -292,6 +293,7 @@ export function AuthModal() {
       setEmail('');
       setPassword('');
       setAuthModalOpen(false);
+      emitRadarEvent(RADAR_EVENTS.LOGIN, { targetId: 'auth' });
       addToast(mode === 'login' ? 'Signed in to RepoRadar.' : 'Account created and signed in.', 'success');
     } catch (err) {
       setError(err.message || 'Authentication failed.');
