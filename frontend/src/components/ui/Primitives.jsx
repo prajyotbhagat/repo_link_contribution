@@ -18,6 +18,92 @@ export function Button({
   );
 }
 
+export function Input({ icon, className = '', trailing, ...props }) {
+  return (
+    <div className={`rr-input-wrap ${className}`}>
+      {icon}
+      <input {...props} />
+      {trailing}
+    </div>
+  );
+}
+
+export function Tooltip({ content, children, position = 'top' }) {
+  if (!content) return children;
+  return (
+    <span className={`rr-tooltip-wrap pos-${position}`}>
+      {children}
+      <span role="tooltip" className="rr-tooltip-bubble">
+        {content}
+      </span>
+    </span>
+  );
+}
+
+export function Modal({ open, onClose, title, subtitle, children, className = '' }) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="rr-modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose?.()}>
+      <div className={`rr-modal ${className}`} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="rr-modal-header">
+          <div>
+            {title && <h2>{title}</h2>}
+          </div>
+          <button type="button" className="rr-icon-btn" onClick={onClose} aria-label="Close modal">
+            <IconX size={16} />
+          </button>
+        </div>
+        {subtitle && <p className="rr-modal-subtitle">{subtitle}</p>}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function BarChart({ items = [], ariaLabel = 'Distribution chart', onBarClick }) {
+  const max = Math.max(1, ...items.map((item) => Number(item.value || 0)));
+  return (
+    <div className="rr-bar-chart" role="img" aria-label={ariaLabel}>
+      {items.map((item) => {
+        const val = Number(item.value || 0);
+        const pct = Math.round((val / max) * 100);
+        const Tag = onBarClick ? 'button' : 'div';
+        return (
+          <Tag
+            key={item.label}
+            type={onBarClick ? 'button' : undefined}
+            className={`rr-bar-col ${onBarClick ? 'is-clickable' : ''}`}
+            onClick={onBarClick ? () => onBarClick(item) : undefined}
+            title={item.hint || `${item.label}: ${val}`}
+          >
+            <span className="rr-mono rr-bar-val">{item.display ?? val}</span>
+            <div className="rr-bar-rail">
+              <div
+                className="rr-bar-fill"
+                style={{
+                  height: `${Math.max(6, pct)}%`,
+                  ...(item.color ? { background: item.color } : {}),
+                }}
+              />
+            </div>
+            <span className="rr-bar-lbl">{item.label}</span>
+          </Tag>
+        );
+      })}
+    </div>
+  );
+}
+
 export function Badge({ tone = 'neutral', className = '', children }) {
   return <span className={`rr-badge rr-badge-${tone} ${className}`}>{children}</span>;
 }

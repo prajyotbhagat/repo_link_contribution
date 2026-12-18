@@ -203,6 +203,7 @@ export default function Dashboard() {
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') submitSearch();
+                else if (e.key === 'Escape') setSuggestOpen(false);
               }}
               placeholder="Search repositories, stacks, or describe what you want to build…"
               aria-label="Search repositories"
@@ -364,7 +365,7 @@ export default function Dashboard() {
             <h2>Trending Repositories</h2>
           </div>
           <Link to="/trending" className="rr-link-more">
-            View leaderboard <IconArrowRight size={14} />
+            Explore trending <IconArrowRight size={14} />
           </Link>
         </div>
 

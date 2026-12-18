@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useApp } from '../contexts/app';
 import AppShell from '../components/ui/AppShell';
 import RepoCard from '../components/ui/RepoCard';
-import { EmptyState, ErrorState, SkeletonCard } from '../components/ui/Primitives';
+import { BarChart, EmptyState, ErrorState, SkeletonCard } from '../components/ui/Primitives';
 import { IconSearch } from '../components/ui/Icons';
 import { formatCompactNumber } from '../utils/repos';
 
@@ -34,6 +34,23 @@ export function LanguagesPage() {
         <EmptyState title="No language data available" />
       ) : (
         <>
+          <section className="rr-panel" style={{ marginBottom: '1rem' }}>
+            <div className="rr-panel-head">
+              <h3>Top Languages by Indexed Repositories</h3>
+              <span className="rr-mono rr-muted-copy">{languageStats.length} languages</span>
+            </div>
+            <BarChart
+              ariaLabel="Top languages distribution"
+              items={languageStats.slice(0, 8).map((l) => ({
+                label: l.language,
+                value: l.count,
+                color: l.color,
+                hint: `${l.language}: ${l.count} repos (${l.share}%)`,
+              }))}
+              onBarClick={(item) => setSelectedLang(item.label)}
+            />
+          </section>
+
           <div className="rr-taxonomy-grid">
             {languageStats.map((lang) => (
               <button

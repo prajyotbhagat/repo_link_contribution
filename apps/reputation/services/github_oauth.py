@@ -28,7 +28,7 @@ def build_oauth_authorize_url(*, user_id: int, redirect_uri: str = '') -> tuple[
         'scope': 'read:user',
         'state': state,
     }
-    effective_redirect = redirect_uri or settings.GITHUB_OAUTH_REDIRECT_URI
+    effective_redirect = (redirect_uri or settings.GITHUB_OAUTH_REDIRECT_URI or '').strip()
     if effective_redirect:
         params['redirect_uri'] = effective_redirect
     return f"{GITHUB_OAUTH_AUTHORIZE_URL}?{urlencode(params)}", state
@@ -48,7 +48,7 @@ def exchange_code_for_token(code: str, redirect_uri: str = '') -> dict:
         'client_secret': settings.GITHUB_OAUTH_CLIENT_SECRET,
         'code': code,
     }
-    effective_redirect = redirect_uri or settings.GITHUB_OAUTH_REDIRECT_URI
+    effective_redirect = (redirect_uri or settings.GITHUB_OAUTH_REDIRECT_URI or '').strip()
     if effective_redirect:
         payload['redirect_uri'] = effective_redirect
 

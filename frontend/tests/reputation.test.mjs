@@ -10,6 +10,9 @@ import { createServer } from 'vite';
 let viteServer;
 let apiMod;
 let repMod;
+let dashMod;
+let discoverMod;
+let primitivesMod;
 let AuthContext;
 let AppContext;
 
@@ -51,6 +54,9 @@ describe('RepoRadar Reputation Frontend', () => {
     });
     apiMod = await viteServer.ssrLoadModule('/src/api.js');
     repMod = await viteServer.ssrLoadModule('/src/pages/Reputation.jsx');
+    dashMod = await viteServer.ssrLoadModule('/src/pages/Dashboard.jsx');
+    discoverMod = await viteServer.ssrLoadModule('/src/pages/Discover.jsx');
+    primitivesMod = await viteServer.ssrLoadModule('/src/components/ui/Primitives.jsx');
     AuthContext = (await viteServer.ssrLoadModule('/src/contexts/context.js')).AuthContext;
     AppContext = (await viteServer.ssrLoadModule('/src/contexts/app.js')).AppContext;
   });
@@ -82,7 +88,40 @@ describe('RepoRadar Reputation Frontend', () => {
       authModalOpen: false,
       setAuthModalOpen: () => {},
       starredRepos: [],
-      repos: [],
+      repos: [
+        {
+          id: 1,
+          name: 'reporadar',
+          owner: 'octo',
+          full_name: 'octo/reporadar',
+          description: 'Open-source discovery engine',
+          language: 'Python',
+          stars: 1200,
+          forks: 140,
+          open_issues: 12,
+          final_score: 91.5,
+          activity_score: 88,
+          doc_score: 82,
+          maintenance_score: 90,
+          beginner_score: 75,
+          topics: ['python', 'django'],
+          recent_issues_count: 2,
+          repo_url: 'https://github.com/octo/reporadar',
+        },
+      ],
+      starredIds: new Set(),
+      reposLoading: false,
+      reposError: '',
+      languageStats: [{ language: 'Python', count: 1, share: 100, stars: 1200, avgScore: 91.5, color: '#3572A5' }],
+      topicStats: [{ topic: 'python', count: 1 }, { topic: 'django', count: 1 }],
+      recentRepos: [],
+      searchHistory: [],
+      recordRecentRepo: () => {},
+      recordSearch: () => {},
+      clearSearchHistory: () => {},
+      collections: { 'Build With': [] },
+      toggleCollectionRepo: () => {},
+      toggleStarRepo: async () => false,
       toasts: [],
       addToast: () => {},
       dismissToast: () => {},
@@ -193,5 +232,44 @@ describe('RepoRadar Reputation Frontend', () => {
     assert.match(css, /@media \(max-width: 900px\)/);
     assert.match(css, /\.rr-rep-heatmap/);
     assert.match(css, /\.rr-leaderboard/);
+  });
+
+  it('renders Dashboard, Discover, and design system primitives cleanly', () => {
+    const dashHtml = renderToStaticMarkup(
+      wrapProviders(
+        React.createElement(
+          MemoryRouter,
+          { initialEntries: ['/'] },
+          React.createElement(dashMod.default)
+        )
+      )
+    );
+    assert.match(dashHtml, /Find your next favorite repository\./);
+    assert.match(dashHtml, /octo\/reporadar|reporadar/);
+    assert.match(dashHtml, /Explore trending/);
+
+    const discoverHtml = renderToStaticMarkup(
+      wrapProviders(
+        React.createElement(
+          MemoryRouter,
+          { initialEntries: ['/discover'] },
+          React.createElement(discoverMod.default)
+        )
+      )
+    );
+    assert.match(discoverHtml, /Discover Repositories/);
+    assert.match(discoverHtml, /1<\/strong> repositories found/);
+
+    const chartHtml = renderToStaticMarkup(
+      React.createElement(
+        primitivesMod.Tooltip,
+        { content: 'AI score' },
+        React.createElement(primitivesMod.BarChart, {
+          items: [{ label: 'Python', value: 12 }],
+        })
+      )
+    );
+    assert.match(chartHtml, /role="tooltip"/);
+    assert.match(chartHtml, /rr-bar-chart/);
   });
 });

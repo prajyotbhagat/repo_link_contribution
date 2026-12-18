@@ -603,7 +603,14 @@ export function ReputationDashboard() {
   const { user } = useAuth();
   const { addToast, setAuthModalOpen } = useApp();
   const location = useLocation();
-  const [profileState, setProfileState] = useState({ loading: false, connected: false, data: null, error: '', oauthConfigured: true });
+  const [profileState, setProfileState] = useState({
+    loading: false,
+    connected: false,
+    data: null,
+    error: '',
+    oauthConfigured: true,
+    oauthRedirectUri: '',
+  });
   const [appInfo, setAppInfo] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -625,6 +632,7 @@ export function ReputationDashboard() {
           data: profile.connected ? profile : null,
           error: '',
           oauthConfigured: profile.oauth_configured !== false,
+          oauthRedirectUri: profile.oauth_redirect_uri || '',
         });
         setNotifications(notifRes.results || []);
         setUnreadCount(notifRes.unread_count || 0);
@@ -776,7 +784,11 @@ GITHUB_OAUTH_SUCCESS_URL=http://localhost:5173/#/reputation?github=connected`}</
         <EmptyState
           icon={<IconGitHub size={28} />}
           title="Connect GitHub to start earning verified XP"
-          description="RepoRadar links your immutable GitHub numeric ID using minimum read:user permissions. Contributions are verified and scored automatically."
+          description={
+            profileState.oauthRedirectUri
+              ? `RepoRadar links your immutable GitHub numeric ID using minimum read:user permissions. OAuth callback: ${profileState.oauthRedirectUri}`
+              : 'RepoRadar links your immutable GitHub numeric ID using minimum read:user permissions. Contributions are verified and scored automatically.'
+          }
           action={
             <Button onClick={startConnect}>
               <IconGitHub size={15} /> Connect GitHub

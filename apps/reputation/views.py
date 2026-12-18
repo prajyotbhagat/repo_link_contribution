@@ -122,15 +122,18 @@ class GitHubProfileView(APIView):
 
     def get(self, request):
         identity = GitHubIdentity.objects.filter(user=request.user).first()
+        callback_uri = (getattr(settings, 'GITHUB_OAUTH_REDIRECT_URI', '') or '').strip()
         if not identity:
             return Response({
                 'connected': False,
                 'oauth_configured': is_oauth_configured(),
+                'oauth_redirect_uri': callback_uri,
                 'developer': None,
             })
         return Response({
             'connected': True,
             'oauth_configured': is_oauth_configured(),
+            'oauth_redirect_uri': callback_uri,
             **_identity_payload(identity),
         })
 

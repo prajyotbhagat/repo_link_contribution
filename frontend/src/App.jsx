@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react';
-import { HashRouter, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { HashRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { AppProvider } from './contexts/AppContext';
 import { ErrorBoundary, SkeletonCard } from './components/ui/Primitives';
@@ -41,12 +41,31 @@ function RouteFallback() {
   );
 }
 
+function OAuthCallbackBridge() {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const hasOAuthParams =
+      (params.has('code') && params.has('state')) ||
+      params.has('oauth_error') ||
+      params.get('github') === 'connected';
+    if (hasOAuthParams && location.pathname !== '/reputation') {
+      navigate('/reputation', { replace: true });
+    }
+  }, [location.pathname, navigate]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
         <AppProvider>
           <HashRouter>
+            <OAuthCallbackBridge />
             <Suspense fallback={<RouteFallback />}>
               <Routes>
                 <Route path="/" element={<Dashboard />} />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { fetchProfile, updateProfile } from '../api';
+import { fetchGitHubProfile, fetchProfile, updateProfile } from '../api';
 import { useAuth } from '../contexts/auth';
 import { useApp } from '../contexts/app';
 import AppShell from '../components/ui/AppShell';
@@ -117,9 +117,25 @@ export default function Onboarding() {
               <button
                 type="button"
                 className="rr-text-btn"
-                onClick={() =>
-                  setError('Personal GitHub OAuth import is not configured; select your skills manually above.')
-                }
+                onClick={async () => {
+                  setError('');
+                  try {
+                    const prof = await fetchGitHubProfile();
+                    if (!prof.connected) {
+                      setError('Connect your GitHub account on the Reputation page first, or select skills manually above.');
+                      return;
+                    }
+                    const langs = Object.keys(prof.reputation?.language_xp || {});
+                    if (!langs.length) {
+                      addToast('No verified GitHub languages synced yet; run Sync GitHub or pick skills above.', 'info');
+                      return;
+                    }
+                    setSkills((prev) => Array.from(new Set([...prev, ...langs])));
+                    addToast(`Imported ${langs.length} language(s) from GitHub reputation.`, 'success');
+                  } catch (e) {
+                    setError(e.message || 'Could not import GitHub languages.');
+                  }
+                }}
               >
                 Import from GitHub languages
               </button>

@@ -3545,6 +3545,62 @@ button, input, textarea, select {
   line-height: 1.6;
 }
 
+/* Tooltips & interactive bar chart enhancements */
+.rr-tooltip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.rr-tooltip-bubble {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  transform: translateX(-50%) translateY(4px);
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease, transform 140ms ease;
+  z-index: 60;
+  box-shadow: var(--shadow-card);
+}
+
+.rr-tooltip-wrap.pos-bottom .rr-tooltip-bubble {
+  bottom: auto;
+  top: calc(100% + 7px);
+}
+
+.rr-tooltip-wrap:hover .rr-tooltip-bubble,
+.rr-tooltip-wrap:focus-within .rr-tooltip-bubble {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.rr-bar-col.is-clickable {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.rr-bar-col.is-clickable:hover .rr-bar-fill {
+  filter: brightness(1.15);
+}
+
+.rr-card {
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.rr-card:hover {
+  transform: translateY(-2px);
+}
+
 @media (max-width: 900px) {
   .rr-rep-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));

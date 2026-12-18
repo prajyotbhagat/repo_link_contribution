@@ -15,7 +15,7 @@ import AppShell from '../components/ui/AppShell';
 import RepoCard from '../components/ui/RepoCard';
 import LearnWithBugsGuide from '../components/LearnWithBugsGuide';
 import ChatDrawer from '../components/ChatDrawer';
-import { Button, EmptyState, ErrorState, LanguageBadge, ScorePill, SkeletonCard } from '../components/ui/Primitives';
+import { BarChart, Button, EmptyState, ErrorState, LanguageBadge, ScorePill, SkeletonCard } from '../components/ui/Primitives';
 import {
   IconChevronLeft,
   IconClock,
@@ -258,7 +258,14 @@ function RepoDetailContent({ id }) {
           <section className="rr-detail-hero">
             <div className="rr-detail-hero-top">
               <div>
-                <div className="rr-eyebrow">{repo.owner}</div>
+                <a
+                  href={`https://github.com/${repo.owner}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rr-eyebrow"
+                >
+                  @{repo.owner} ↗
+                </a>
                 <h1>{repo.full_name}</h1>
                 <p className="rr-detail-desc">{repo.description || 'No description available.'}</p>
               </div>
@@ -529,19 +536,16 @@ function RepoDetailContent({ id }) {
                   <h3>5-Day Issue Activity</h3>
                   <span className="rr-mono">{issues.length} recent</span>
                 </div>
-                <div className="rr-bar-chart" role="img" aria-label="Issues opened over the last 5 days">
-                  {issueTimeline.map((col) => (
-                    <div key={col.label} className="rr-bar-col">
-                      <span className="rr-mono rr-bar-val">{col.count}</span>
-                      <div className="rr-bar-rail">
-                        <div className="rr-bar-fill" style={{ height: `${Math.max(6, col.heightPct)}%` }} />
-                      </div>
-                      <span className="rr-bar-lbl">{col.label}</span>
-                    </div>
-                  ))}
-                </div>
+                <BarChart
+                  ariaLabel="Issues opened over the last 5 days"
+                  items={issueTimeline.map((col) => ({
+                    label: col.label,
+                    value: col.count,
+                    hint: `${col.label}: ${col.count} open issue(s)`,
+                  }))}
+                />
                 <p className="rr-muted-copy rr-note-small">
-                  Based on stored open issues (`created_at`) and repository `last_commit`. Individual GitHub commit graphs and contributor rosters are not stored by the backend.
+                  Based on stored open issues (`created_at`) and repository `last_commit`.
                 </p>
               </div>
             </section>

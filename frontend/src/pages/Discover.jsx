@@ -5,7 +5,7 @@ import { useApp } from '../contexts/app';
 import AppShell from '../components/ui/AppShell';
 import RepoCard from '../components/ui/RepoCard';
 import { Button, Dropdown, EmptyState, ErrorState, SkeletonCard } from '../components/ui/Primitives';
-import { IconSearch, IconSliders, IconX } from '../components/ui/Icons';
+import { IconRefresh, IconSearch, IconSliders, IconX } from '../components/ui/Icons';
 import { daysSince } from '../utils/repos';
 
 const PAGE_SIZE = 24;
@@ -175,6 +175,26 @@ function DiscoverContent({ searchParams, setSearchParams }) {
     return [...filtered].sort((a, b) => Number(b[sortBy] || 0) - Number(a[sortBy] || 0));
   }, [results, minStars, minForks, topic, beginnerOnly, activity, sortBy, debouncedQuery]);
 
+  const syncParams = useCallback(
+    (overrides = {}) => {
+      const next = {
+        q: overrides.q !== undefined ? overrides.q : debouncedQuery,
+        language: overrides.language !== undefined ? overrides.language : language,
+        topic: overrides.topic !== undefined ? overrides.topic : topic,
+        activity: overrides.activity !== undefined ? overrides.activity : activity,
+        beginner: overrides.beginner !== undefined ? overrides.beginner : beginnerOnly,
+      };
+      const params = new URLSearchParams();
+      if (next.q.trim()) params.set('q', next.q.trim());
+      if (next.language) params.set('language', next.language);
+      if (next.topic) params.set('topic', next.topic);
+      if (next.activity && next.activity !== 'any') params.set('activity', next.activity);
+      if (next.beginner) params.set('filter', 'beginner');
+      setSearchParams(params, { replace: true });
+    },
+    [debouncedQuery, language, topic, activity, beginnerOnly, setSearchParams]
+  );
+
   const visibleRepos = useMemo(
     () => filteredAndSorted.slice(0, visibleCount),
     [filteredAndSorted, visibleCount]
@@ -234,18 +254,56 @@ function DiscoverContent({ searchParams, setSearchParams }) {
 
         <div className="rr-filter-bar">
           <span className="rr-filter-prefix"><IconSliders size={14} /> Filters</span>
-          <Dropdown value={language} options={languageOptions} onChange={setLanguage} ariaLabel="Filter by language" />
-          <Dropdown value={topic} options={topicOptions} onChange={setTopic} ariaLabel="Filter by topic" />
-          <Dropdown value={minStars} options={STAR_OPTIONS} onChange={setMinStars} ariaLabel="Minimum stars" />
-          <Dropdown value={minForks} options={FORK_OPTIONS} onChange={setMinForks} ariaLabel="Minimum forks" />
-          <Dropdown value={activity} options={ACTIVITY_OPTIONS} onChange={setActivity} ariaLabel="Activity filter" />
+          <Dropdown
+            value={language}
+            options={languageOptions}
+            onChange={(val) => { setLanguage(val); setVisibleCount(PAGE_SIZE); syncParams({ language: val }); }}
+            ariaLabel="Filter by language"
+          />
+          <Dropdown
+            value={topic}
+            options={topicOptions}
+            onChange={(val) => { setTopic(val); setVisibleCount(PAGE_SIZE); syncParams({ topic: val }); }}
+            ariaLabel="Filter by topic"
+          />
+          <Dropdown
+            value={minStars}
+            options={STAR_OPTIONS}
+            onChange={(val) => { setMinStars(val); setVisibleCount(PAGE_SIZE); }}
+            ariaLabel="Minimum stars"
+          />
+          <Dropdown
+            value={minForks}
+            options={FORK_OPTIONS}
+            onChange={(val) => { setMinForks(val); setVisibleCount(PAGE_SIZE); }}
+            ariaLabel="Minimum forks"
+          />
+          <Dropdown
+            value={activity}
+            options={ACTIVITY_OPTIONS}
+            onChange={(val) => { setActivity(val); setVisibleCount(PAGE_SIZE); syncParams({ activity: val }); }}
+            ariaLabel="Activity filter"
+          />
           <button
             type="button"
             className={`rr-toggle-chip ${beginnerOnly ? 'is-active' : ''}`}
-            onClick={() => setBeginnerOnly((v) => !v)}
+            onClick={() => {
+              const next = !beginnerOnly;
+              setBeginnerOnly(next);
+              setVisibleCount(PAGE_SIZE);
+              syncParams({ beginner: next });
+            }}
           >
             Beginner Friendly
           </button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => loadFromBackend(debouncedQuery, language)}
+            title="Refresh repository results"
+          >
+            <IconRefresh size={14} /> Refresh
+          </Button>
         </div>
 
         <div className="rr-results-bar">
@@ -291,8 +349,8 @@ function DiscoverContent({ searchParams, setSearchParams }) {
               <RepoCard
                 key={repo.id}
                 repo={repo}
-                onTopicClick={(t) => setTopic(t)}
-                onLanguageClick={(lang) => setLanguage(lang)}
+                onTopicClick={(t) => { setTopic(t); setVisibleCount(PAGE_SIZE); syncParams({ topic: t }); }}
+                onLanguageClick={(lang) => { setLanguage(lang); setVisibleCount(PAGE_SIZE); syncParams({ language: lang }); }}
               />
             ))}
           </div>
