@@ -36,8 +36,8 @@
   --text-2: #cdd8f3;
   --muted: #93a4c9;
   --grid-dot: rgba(186, 214, 255, 0.04);
-  --glass-blur: blur(18px) saturate(145%);
-  --glass-blur-strong: blur(24px) saturate(160%);
+  --glass-blur: blur(10px);
+  --glass-blur-strong: blur(14px);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --glass-modal-bg: rgba(9, 14, 34, 0.84);
   --glass-backdrop: rgba(3, 6, 18, 0.62);
@@ -79,8 +79,8 @@
   --text-2: #2e4260;
   --muted: #516684;
   --grid-dot: rgba(15, 28, 51, 0.03);
-  --glass-blur: blur(18px) saturate(155%);
-  --glass-blur-strong: blur(24px) saturate(170%);
+  --glass-blur: blur(10px);
+  --glass-blur-strong: blur(14px);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --glass-modal-bg: rgba(255, 255, 255, 0.86);
   --glass-backdrop: rgba(140, 188, 235, 0.42);
@@ -4344,11 +4344,10 @@ button, input, textarea, select {
     linear-gradient(180deg, #040716 0%, #070b22 36%, #0c0c2a 68%, #060919 100%);
 }
 
-/* Subtle Nebula Clouds */
+/* Subtle Nebula Clouds (soft radial falloffs avoid costly fullscreen blur passes) */
 .rr-nebula {
   position: absolute;
   border-radius: 50%;
-  filter: blur(78px);
   will-change: transform, opacity;
   pointer-events: none;
 }
@@ -4451,52 +4450,44 @@ button, input, textarea, select {
   left: -18%;
   width: 136%;
   border-radius: 50%;
-  mix-blend-mode: screen;
-  filter: blur(52px);
   will-change: transform, opacity;
 }
 
 .rr-aurora-emerald {
-  top: -14%;
-  height: 58%;
-  background: linear-gradient(
-    102deg,
-    transparent 8%,
-    rgba(16, 185, 129, 0.28) 28%,
-    rgba(45, 212, 191, 0.34) 48%,
-    rgba(34, 211, 238, 0.2) 66%,
-    rgba(16, 185, 129, 0.14) 82%,
-    transparent 94%
+  top: -18%;
+  height: 68%;
+  background: radial-gradient(
+    ellipse 62% 52% at 46% 52%,
+    rgba(45, 212, 191, 0.28) 0%,
+    rgba(16, 185, 129, 0.18) 38%,
+    rgba(34, 211, 238, 0.08) 62%,
+    transparent 82%
   );
   animation: rr-aurora-flow-1 20s ease-in-out infinite alternate;
 }
 
 .rr-aurora-cyan {
-  top: -6%;
-  height: 52%;
-  background: linear-gradient(
-    112deg,
-    transparent 6%,
-    rgba(59, 130, 246, 0.26) 24%,
-    rgba(34, 211, 238, 0.32) 45%,
-    rgba(45, 212, 191, 0.24) 64%,
-    rgba(139, 92, 246, 0.26) 80%,
-    transparent 94%
+  top: -10%;
+  height: 60%;
+  background: radial-gradient(
+    ellipse 64% 48% at 58% 48%,
+    rgba(34, 211, 238, 0.24) 0%,
+    rgba(59, 130, 246, 0.16) 38%,
+    rgba(139, 92, 246, 0.12) 64%,
+    transparent 82%
   );
   animation: rr-aurora-flow-2 26s ease-in-out -6s infinite alternate;
 }
 
 .rr-aurora-violet {
-  top: -18%;
-  height: 62%;
-  background: linear-gradient(
-    96deg,
-    transparent 12%,
-    rgba(139, 92, 246, 0.26) 30%,
-    rgba(56, 189, 248, 0.18) 52%,
-    rgba(16, 185, 129, 0.22) 70%,
-    rgba(124, 58, 237, 0.24) 84%,
-    transparent 96%
+  top: -20%;
+  height: 68%;
+  background: radial-gradient(
+    ellipse 60% 50% at 30% 52%,
+    rgba(139, 92, 246, 0.24) 0%,
+    rgba(56, 189, 248, 0.14) 40%,
+    rgba(16, 185, 129, 0.1) 66%,
+    transparent 82%
   );
   animation: rr-aurora-flow-3 31s ease-in-out -11s infinite alternate;
 }
@@ -4508,14 +4499,13 @@ button, input, textarea, select {
   background: repeating-linear-gradient(
     102deg,
     transparent 0%,
-    rgba(45, 212, 191, 0.05) 3.5%,
-    rgba(34, 211, 238, 0.09) 6%,
-    rgba(139, 92, 246, 0.06) 9%,
+    rgba(45, 212, 191, 0.04) 4%,
+    rgba(34, 211, 238, 0.07) 6.5%,
+    rgba(139, 92, 246, 0.04) 9.5%,
     transparent 13%
   );
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.45) 55%, transparent 100%);
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.45) 55%, transparent 100%);
-  filter: blur(18px);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.35) 55%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.35) 55%, transparent 100%);
   will-change: transform, opacity;
   animation: rr-curtain-shimmer 24s ease-in-out infinite alternate;
 }
@@ -4793,10 +4783,17 @@ button, input, textarea, select {
   top: 165px;
   right: 150px;
   width: 72vw;
-  height: 110px;
+  height: 140px;
   transform-origin: right center;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 252, 235, 0.2) 55%, rgba(255, 252, 235, 0.45) 100%);
-  filter: blur(24px);
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(255, 252, 235, 0.22) 45%,
+    rgba(255, 252, 235, 0.22) 55%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.55) 55%, #000 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.55) 55%, #000 100%);
   pointer-events: none;
   will-change: opacity, transform;
 }
@@ -5055,8 +5052,6 @@ button, input, textarea, select {
 
 .rr-btn-outline {
   background: var(--surface);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-highlight);
 }
 
@@ -5115,8 +5110,6 @@ button, input, textarea, select {
 .rr-hero-search,
 .rr-kpi-strip {
   background: var(--surface-2);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border-color: var(--border);
   box-shadow: var(--glass-highlight);
 }
@@ -5221,8 +5214,6 @@ button, input, textarea, select {
 .rr-tabs-bar,
 .rr-segmented {
   background: var(--surface-2);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border-color: var(--border);
   box-shadow: var(--glass-highlight);
 }
@@ -5253,8 +5244,6 @@ button, input, textarea, select {
 .stepper-guide > article > span,
 .hints p {
   background: var(--surface-2);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border-color: var(--border);
 }
 

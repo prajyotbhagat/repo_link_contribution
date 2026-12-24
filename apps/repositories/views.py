@@ -1,6 +1,6 @@
 import math
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from django.contrib.auth import authenticate, get_user_model
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -13,10 +13,11 @@ from django.utils.decorators import method_decorator
 import logging
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 
 from .models import (Repository, RepositoryWatch, Issue, BeginnerChatSession, ChatMessage,
                      UserProfile, SavedIssue, Contribution, RepositoryClaim, GuideFeedback, IssueFeedback)
-from .serializers import RepositorySerializer, IssueSerializer, ProfileSerializer
+from .serializers import RepositorySerializer, RepositoryListSerializer, IssueSerializer, ProfileSerializer
 from .limits import consume_daily_ai_request
 from .matching import lexical_score, cosine_similarity as embedding_similarity
 
@@ -118,19 +119,56 @@ class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Repository.objects.all()
     serializer_class = RepositorySerializer
 
+    def get_serializer_class(self):
+        if self.action in ('list', 'top', 'recommendations'):
+            return RepositoryListSerializer
+        return RepositorySerializer
+
+    def _optimize_list_queryset(self, qs, user):
+        cutoff = datetime.now(timezone.utc) - timedelta(days=5)
+        recent_issues_qs = (
+            Issue.objects.filter(created_at__gte=cutoff)
+            .only(
+                'id', 'repository_id', 'github_issue_number', 'title', 'issue_url',
+                'state', 'labels', 'created_at', 'is_good_first_issue',
+                'difficulty', 'est_hours', 'comment_count',
+            )
+            .order_by('-created_at')
+        )
+        qs = qs.defer('readme', 'embedding').annotate(
+            annotated_recent_issues_count=Count(
+                'issues',
+                filter=Q(issues__created_at__gte=cutoff),
+                distinct=True,
+            )
+        ).prefetch_related(
+            Prefetch('issues', queryset=recent_issues_qs, to_attr='prefetched_recent_issues')
+        )
+        if user and user.is_authenticated:
+            qs = qs.annotate(
+                annotated_is_starred=Exists(
+                    RepositoryWatch.objects.filter(repository=OuterRef('pk'), user=user)
+                )
+            )
+        return qs
+
+    def get_queryset(self):
+        if self.action == 'list':
+            return self._optimize_list_queryset(Repository.objects.all(), self.request.user)
+        return Repository.objects.defer('embedding')
+
     @action(detail=False, methods=['get'])
     def top(self, request):
         limit = min(int(request.query_params.get('limit', 500)), 500)
-        top_repos = Repository.objects.order_by('-final_score')[:limit]
+        top_repos = self._optimize_list_queryset(
+            Repository.objects.order_by('-final_score'), request.user
+        )[:limit]
         serializer = self.get_serializer(top_repos, many=True)
         return Response(serializer.data)
 
     @action(detail=True, methods=['get'])
     def recent_issues(self, request, pk=None):
         """GET /api/repos/{id}/recent_issues/ — open issues from the last 5 days."""
-        from datetime import datetime, timezone, timedelta
-        from .serializers import IssueSerializer
-
         repo = self.get_object()
         cutoff = datetime.now(timezone.utc) - timedelta(days=5)
         issues = repo.issues.filter(
@@ -168,18 +206,25 @@ class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
                 result = client.models.embed_content(model=settings.GEMINI_EMBEDDING_MODEL, contents=query)
                 query_embedding = result.embeddings[0].values
 
-                repos_list = list(repos)
+                repos_list = list(repos.only('id', 'embedding'))
                 scored_repos = []
                 for repo in repos_list:
                     if repo.embedding:
                         sim = cosine_similarity(query_embedding, repo.embedding)
-                        scored_repos.append((sim, repo))
+                        scored_repos.append((sim, repo.id))
                     else:
-                        scored_repos.append((-1.0, repo))
+                        scored_repos.append((-1.0, repo.id))
 
                 scored_repos.sort(key=lambda x: x[0], reverse=True)
-                repos_res = [repo for sim, repo in scored_repos][:limit]
-                
+                ordered_ids = [repo_id for _, repo_id in scored_repos[:limit]]
+                repo_map = {
+                    r.id: r
+                    for r in self._optimize_list_queryset(
+                        Repository.objects.filter(id__in=ordered_ids), request.user
+                    )
+                }
+                repos_res = [repo_map[rid] for rid in ordered_ids if rid in repo_map]
+
                 serializer = self.get_serializer(repos_res, many=True)
                 return Response(serializer.data)
             except Exception:
@@ -188,7 +233,6 @@ class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
         # --- FALLBACK TEXT SEARCH ---
         # If semantic search is unavailable, unsupported, or fails, run standard SQL keyword matching
         if query:
-            from django.db.models import Q
             words = query.split()
             q_objects = Q()
             for word in words:
@@ -200,7 +244,7 @@ class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
                 )
             repos = repos.filter(q_objects)
 
-        repos = repos.order_by('-final_score')[:limit]
+        repos = self._optimize_list_queryset(repos.order_by('-final_score'), request.user)[:limit]
         serializer = self.get_serializer(repos, many=True)
         return Response(serializer.data)
 
