@@ -3,6 +3,7 @@ import { HashRouter, Route, Routes, useLocation, useNavigate } from 'react-route
 import { AuthProvider } from './contexts/AuthContext';
 import { AppProvider } from './contexts/AppContext';
 import { ErrorBoundary, SkeletonCard } from './components/ui/Primitives';
+import UniverseBackdrop from './components/environment/UniverseBackdrop';
 import Dashboard from './pages/Dashboard';
 
 const Discover = lazy(() => import('./pages/Discover'));
@@ -65,6 +66,7 @@ export default function App() {
     <ErrorBoundary>
       <AuthProvider>
         <AppProvider>
+          <UniverseBackdrop />
           <HashRouter>
             <OAuthCallbackBridge />
             <Suspense fallback={<RouteFallback />}>

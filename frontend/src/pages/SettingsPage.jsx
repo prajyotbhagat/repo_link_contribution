@@ -42,21 +42,21 @@ export default function SettingsPage() {
       <div className="rr-workspace-stack">
         <section className="rr-panel">
           <h2>Appearance</h2>
-          <p className="rr-muted-copy">Switch between dark graphite and light studio themes.</p>
+          <p className="rr-muted-copy">Switch between the Cosmic Night Sky and Dreamy Blue Sky worlds.</p>
           <div className="rr-chip-row" style={{ marginTop: '0.75rem' }}>
             <Button
               variant={theme === 'dark' ? 'primary' : 'outline'}
               size="sm"
               onClick={() => setTheme('dark')}
             >
-              <IconMoon size={14} /> Dark Graphite
+              <IconMoon size={14} /> Cosmic Night Sky
             </Button>
             <Button
               variant={theme === 'light' ? 'primary' : 'outline'}
               size="sm"
               onClick={() => setTheme('light')}
             >
-              <IconSun size={14} /> Light Studio
+              <IconSun size={14} /> Dreamy Blue Sky
             </Button>
           </div>
         </section>
