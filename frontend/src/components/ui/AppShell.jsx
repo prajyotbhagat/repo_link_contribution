@@ -36,6 +36,7 @@ import {
 const PRIMARY_NAV = [
   { to: '/', label: 'Overview', icon: IconHome, end: true },
   { to: '/discover', label: 'Discover', icon: IconCompass },
+  { to: '/live-search', label: 'Live GitHub', icon: IconGitHub },
   { to: '/trending', label: 'Trending', icon: IconFlame },
   { to: '/recommendations', label: 'Recommendations', icon: IconSparkles },
   { to: '/languages', label: 'By Language', icon: IconCode },

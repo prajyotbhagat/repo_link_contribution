@@ -14,6 +14,7 @@ import {
   IconClock,
   IconCode,
   IconFlame,
+  IconGitHub,
   IconSearch,
   IconSparkles,
   IconTag,
@@ -99,6 +100,10 @@ export default function Dashboard() {
     const clean = term.trim();
     if (clean) recordSearch(clean);
     setSuggestOpen(false);
+    if (/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}$/.test(clean) || /^https?:\/\/(www\.)?github\.com\/[^/]+\/[^/]+/i.test(clean)) {
+      navigate(`/live-search?name=${encodeURIComponent(clean)}`);
+      return;
+    }
     navigate(clean ? `/discover?q=${encodeURIComponent(clean)}` : '/discover');
   };
 
@@ -317,6 +322,13 @@ export default function Dashboard() {
             onClick={() => navigate('/discover?activity=recent_issues')}
           >
             Active Issues (5d)
+          </button>
+          <button
+            type="button"
+            className="rr-quick-chip"
+            onClick={() => navigate('/live-search')}
+          >
+            <IconGitHub size={12} /> Live GitHub Lookup
           </button>
           {trendingSearchTerms.map((term) => (
             <button

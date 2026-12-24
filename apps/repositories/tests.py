@@ -228,3 +228,147 @@ class StructuredGuideApiTests(TestCase):
         response = self.client.get(f'/api/issues/{self.issue.id}/structured-guide/')
         self.assertEqual(response.status_code, 503)
         self.assertIn('could not be generated', response.json()['detail'])
+
+
+@override_settings(
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
+)
+class LiveRepositorySearchApiTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.repo = Repository.objects.create(
+            github_id=777,
+            name='react',
+            owner='facebook',
+            full_name='facebook/react',
+            repo_url='https://github.com/facebook/react',
+            description='Indexed copy',
+            language='JavaScript',
+            stars=200000,
+        )
+
+    def _mock_response(self, status_code=200, payload=None, headers=None):
+        from unittest.mock import MagicMock
+        resp = MagicMock()
+        resp.status_code = status_code
+        resp.headers = headers or {'X-RateLimit-Remaining': '55'}
+        resp.json.return_value = payload if payload is not None else {}
+        return resp
+
+    def test_normalize_repository_name_variants(self):
+        from apps.repositories.github_service import normalize_repository_name, InvalidRepositoryNameError
+        self.assertEqual(normalize_repository_name('facebook/react'), ('facebook', 'react'))
+        self.assertEqual(normalize_repository_name('vercel/next.js'), ('vercel', 'next.js'))
+        self.assertEqual(normalize_repository_name('https://github.com/microsoft/vscode/'), ('microsoft', 'vscode'))
+        self.assertEqual(normalize_repository_name('owner/repo.git'), ('owner', 'repo'))
+        for bad in ('', 'just-a-name', '../etc/passwd', 'owner/repo/extra', 'owner/bad..name', 'bad owner/repo'):
+            with self.assertRaises(InvalidRepositoryNameError):
+                normalize_repository_name(bad)
+
+    @patch('apps.repositories.github_service.requests.get')
+    def test_live_search_normalizes_caches_and_refreshes(self, mock_get):
+        repo_payload = {
+            'id': 10270250,
+            'name': 'react',
+            'full_name': 'facebook/react',
+            'description': 'The library for web and native user interfaces.',
+            'html_url': 'https://github.com/facebook/react',
+            'homepage': 'https://react.dev',
+            'visibility': 'public',
+            'private': False,
+            'archived': False,
+            'fork': False,
+            'owner': {'login': 'facebook', 'avatar_url': 'https://avatars.githubusercontent.com/u/69631?v=4', 'html_url': 'https://github.com/facebook', 'type': 'Organization'},
+            'language': 'JavaScript',
+            'license': {'key': 'mit', 'name': 'MIT License', 'spdx_id': 'MIT'},
+            'topics': ['react', 'ui'],
+            'stargazers_count': 230000,
+            'forks_count': 47000,
+            'subscribers_count': 6700,
+            'open_issues_count': 900,
+            'size': 320000,
+            'default_branch': 'main',
+            'created_at': '2013-05-24T16:15:54Z',
+            'updated_at': '2026-12-24T00:00:00Z',
+            'pushed_at': '2026-12-24T00:00:00Z',
+        }
+        langs_payload = {'JavaScript': 7800, 'TypeScript': 2200}
+        commits_payload = [{
+            'sha': 'abcdef1234567890',
+            'html_url': 'https://github.com/facebook/react/commit/abcdef1234567890',
+            'commit': {'message': 'Fix scheduler edge case\n\nDetails', 'author': {'name': 'Dan', 'date': '2026-12-23T12:00:00Z'}},
+            'author': {'login': 'gaearon', 'avatar_url': 'https://avatars.githubusercontent.com/u/810438?v=4', 'html_url': 'https://github.com/gaearon'},
+        }]
+        contribs_payload = [{'id': 1, 'login': 'gaearon', 'avatar_url': 'https://avatars.githubusercontent.com/u/810438?v=4', 'html_url': 'https://github.com/gaearon', 'contributions': 1500, 'type': 'User'}]
+
+        def fake_get(url, **kwargs):
+            if url.endswith('/languages'):
+                return self._mock_response(200, langs_payload)
+            if url.endswith('/commits'):
+                return self._mock_response(200, commits_payload)
+            if url.endswith('/contributors'):
+                return self._mock_response(200, contribs_payload, {'Link': '<https://api.github.com/repos/facebook/react/contributors?page=100>; rel="last"'})
+            if url.endswith('/events'):
+                return self._mock_response(200, [])
+            return self._mock_response(200, repo_payload)
+
+        mock_get.side_effect = fake_get
+
+        first = self.client.get('/api/repositories/search?name=facebook/react')
+        self.assertEqual(first.status_code, 200)
+        body = first.json()
+        self.assertEqual(body['full_name'], 'facebook/react')
+        self.assertEqual(body['stargazers_count'], 230000)
+        self.assertFalse(body['meta']['cached'])
+        self.assertEqual(body['languages'][0]['name'], 'JavaScript')
+        self.assertEqual(body['commits']['items'][0]['short_sha'], 'abcdef1')
+        self.assertEqual(body['contributors']['total_count'], 1200)
+        calls_after_first = mock_get.call_count
+
+        # Second identical call serves from cache
+        second = self.client.get('/api/repositories/search?name=facebook/react')
+        self.assertEqual(second.status_code, 200)
+        self.assertTrue(second.json()['meta']['cached'])
+        self.assertEqual(mock_get.call_count, calls_after_first)
+
+        # Explicit refresh bypasses cache
+        third = self.client.get('/api/repositories/search?name=facebook/react&refresh=true')
+        self.assertEqual(third.status_code, 200)
+        self.assertFalse(third.json()['meta']['cached'])
+        self.assertGreater(mock_get.call_count, calls_after_first)
+
+    @patch('apps.repositories.github_service.requests.get')
+    def test_live_search_error_mapping(self, mock_get):
+        import requests as req_lib
+
+        # Invalid name -> 400 without calling GitHub
+        bad = self.client.get('/api/repositories/search?name=invalid')
+        self.assertEqual(bad.status_code, 400)
+        mock_get.assert_not_called()
+
+        # Not found -> 404
+        mock_get.return_value = self._mock_response(404, {'message': 'Not Found'})
+        missing = self.client.get('/api/repositories/search?name=acme/does-not-exist')
+        self.assertEqual(missing.status_code, 404)
+
+        # Private/forbidden -> 403
+        mock_get.return_value = self._mock_response(403, {'message': 'Must have push access'}, {'X-RateLimit-Remaining': '40'})
+        private = self.client.get('/api/repositories/search?name=acme/secret-repo')
+        self.assertEqual(private.status_code, 403)
+
+        # Rate limited -> 429 with Retry-After
+        mock_get.return_value = self._mock_response(403, {'message': 'API rate limit exceeded'}, {'X-RateLimit-Remaining': '0', 'Retry-After': '45'})
+        limited = self.client.get('/api/repositories/search?name=acme/rate-limited')
+        self.assertEqual(limited.status_code, 429)
+        self.assertEqual(limited.headers.get('Retry-After'), '45')
+
+        # Timeout -> 504
+        mock_get.side_effect = req_lib.Timeout('timed out')
+        timed = self.client.get('/api/repositories/search?name=acme/slow-repo')
+        self.assertEqual(timed.status_code, 504)
+
+    def test_suggest_endpoint_returns_indexed_matches(self):
+        resp = self.client.get('/api/repositories/suggest?q=react&github=0')
+        self.assertEqual(resp.status_code, 200)
+        results = resp.json()['results']
+        self.assertTrue(any(item['full_name'] == 'facebook/react' for item in results))

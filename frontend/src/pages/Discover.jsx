@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchRepos } from '../api';
 import { useApp } from '../contexts/app';
 import AppShell from '../components/ui/AppShell';
 import RepoCard from '../components/ui/RepoCard';
 import { Button, Dropdown, EmptyState, ErrorState, SkeletonCard } from '../components/ui/Primitives';
-import { IconRefresh, IconSearch, IconSliders, IconX } from '../components/ui/Icons';
+import { IconGitHub, IconRefresh, IconSearch, IconSliders, IconX } from '../components/ui/Icons';
 import { daysSince } from '../utils/repos';
 import { emitRadarEvent, RADAR_EVENTS } from '../utils/radarEvents';
 
@@ -57,6 +57,7 @@ export default function Discover() {
 }
 
 function DiscoverContent({ searchParams, setSearchParams }) {
+  const navigate = useNavigate();
   const { repos: catalogRepos, languageStats, topicStats, recordSearch } = useApp();
 
   const initialQuery = searchParams.get('q') || '';
@@ -341,8 +342,17 @@ function DiscoverContent({ searchParams, setSearchParams }) {
       ) : visibleRepos.length === 0 ? (
         <EmptyState
           title="No matching repositories"
-          description="Try broadening your search query, lowering star thresholds, or clearing active filters."
-          action={<Button variant="outline" onClick={resetAll}>Reset filters</Button>}
+          description="Try broadening your search query, lowering star thresholds, or fetching fresh data directly from GitHub."
+          action={
+            <div className="rr-cta-actions" style={{ justifyContent: 'center' }}>
+              {debouncedQuery.trim() && (
+                <Button onClick={() => navigate(`/live-search?name=${encodeURIComponent(debouncedQuery.trim())}`)}>
+                  <IconGitHub size={14} /> Search GitHub Live
+                </Button>
+              )}
+              <Button variant="outline" onClick={resetAll}>Reset filters</Button>
+            </div>
+          }
         />
       ) : (
         <>

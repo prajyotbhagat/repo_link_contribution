@@ -7,6 +7,7 @@ import UniverseBackdrop from './components/environment/UniverseBackdrop';
 import Dashboard from './pages/Dashboard';
 
 const Discover = lazy(() => import('./pages/Discover'));
+const LiveSearch = lazy(() => import('./pages/LiveSearch'));
 const Trending = lazy(() => import('./pages/Trending'));
 const ForYou = lazy(() => import('./pages/ForYou'));
 const RepoDetail = lazy(() => import('./pages/RepoDetail'));
@@ -74,6 +75,7 @@ export default function App() {
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/discover" element={<Discover />} />
                 <Route path="/explore" element={<Discover />} />
+                <Route path="/live-search" element={<LiveSearch />} />
                 <Route path="/trending" element={<Trending />} />
                 <Route path="/recommendations" element={<ForYou />} />
                 <Route path="/for-you" element={<ForYou />} />

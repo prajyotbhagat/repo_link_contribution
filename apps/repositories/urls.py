@@ -5,6 +5,8 @@ from .views import (
     ChatStartView, ChatMessageView, ProfileView, IssueMatchesView, ContributionsView,
     GuideFeedbackView, MaintainerClaimView, MaintainerDashboardView, MaintainerStatsView,
     MaintainerGuideView, SavedIssuesView, IssueFeedbackKindView, StructuredGuideView,
+    LiveRepositorySearchView, LiveRepositoryCommitsView, LiveRepositoryContributorsView,
+    LiveRepositorySuggestView,
 )
 
 router = DefaultRouter()
@@ -32,5 +34,13 @@ urlpatterns = [
     path('maintainer/repositories/', MaintainerDashboardView.as_view(), name='maintainer-repositories'),
     path('maintainer/repositories/<int:repo_id>/stats/', MaintainerStatsView.as_view(), name='maintainer-stats'),
     path('maintainer/issues/<int:issue_id>/guide/', MaintainerGuideView.as_view(), name='maintainer-guide'),
+    path('repositories/search', LiveRepositorySearchView.as_view(), name='live-repo-search-noslash'),
+    path('repositories/search/', LiveRepositorySearchView.as_view(), name='live-repo-search'),
+    path('repositories/commits', LiveRepositoryCommitsView.as_view(), name='live-repo-commits-noslash'),
+    path('repositories/commits/', LiveRepositoryCommitsView.as_view(), name='live-repo-commits'),
+    path('repositories/contributors', LiveRepositoryContributorsView.as_view(), name='live-repo-contributors-noslash'),
+    path('repositories/contributors/', LiveRepositoryContributorsView.as_view(), name='live-repo-contributors'),
+    path('repositories/suggest', LiveRepositorySuggestView.as_view(), name='live-repo-suggest-noslash'),
+    path('repositories/suggest/', LiveRepositorySuggestView.as_view(), name='live-repo-suggest'),
     path('', include(router.urls)),
 ]

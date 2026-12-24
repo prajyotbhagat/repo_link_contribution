@@ -339,3 +339,14 @@ REPUTATION_SCORING_CONFIG = {
     },
 }
 REPUTATION_LEADERBOARD_CACHE_TTL = int(os.getenv('REPUTATION_LEADERBOARD_CACHE_TTL', '300'))
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Live GitHub Repository Search
+# ──────────────────────────────────────────────────────────────────────────────
+
+GITHUB_TOKEN = os.getenv('GITHUB_TOKEN', '')
+GITHUB_LIVE_SEARCH_CACHE_TTL = int(os.getenv('GITHUB_LIVE_SEARCH_CACHE_TTL', '180'))
+GITHUB_LIVE_SUGGEST_CACHE_TTL = int(os.getenv('GITHUB_LIVE_SUGGEST_CACHE_TTL', '60'))
+GITHUB_API_TIMEOUT_CONNECT = float(os.getenv('GITHUB_API_TIMEOUT_CONNECT', '4'))
+GITHUB_API_TIMEOUT_READ = float(os.getenv('GITHUB_API_TIMEOUT_READ', '8'))
+GITHUB_LIVE_SEARCH_RATE_LIMIT_PER_MIN = int(os.getenv('GITHUB_LIVE_SEARCH_RATE_LIMIT_PER_MIN', '30'))

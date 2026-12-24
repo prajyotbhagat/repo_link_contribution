@@ -20,6 +20,16 @@ from .models import (Repository, RepositoryWatch, Issue, BeginnerChatSession, Ch
 from .serializers import RepositorySerializer, RepositoryListSerializer, IssueSerializer, ProfileSerializer
 from .limits import consume_daily_ai_request
 from .matching import lexical_score, cosine_similarity as embedding_similarity
+from .github_service import (
+    DEFAULT_COMMITS_PER_PAGE,
+    DEFAULT_CONTRIBUTORS_PER_PAGE,
+    MAX_PER_PAGE,
+    GitHubServiceError,
+    LiveGitHubRepositoryService,
+    enforce_client_rate_limit,
+    parse_bool_flag,
+    parse_bounded_int,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -566,3 +576,147 @@ class ChatMessageView(APIView):
 
         return Response({'message': assistant_response})
 
+
+
+def _client_rate_key(request) -> str:
+    if getattr(request, 'user', None) and request.user.is_authenticated:
+        return f'u:{request.user.id}'
+    forwarded = (request.META.get('HTTP_X_FORWARDED_FOR') or '').split(',')[0].strip()
+    return f'ip:{forwarded or request.META.get("REMOTE_ADDR") or "anon"}'
+
+
+class LiveRepositorySearchView(APIView):
+    """GET /api/repositories/search?name=owner/repo[&refresh=true]
+
+    Fetches fresh repository metadata, languages, commits, contributors, and
+    recent activity directly from GitHub REST API with short-TTL Redis caching.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        raw_name = request.query_params.get('name') or request.query_params.get('repo') or ''
+        refresh = parse_bool_flag(request.query_params.get('refresh'))
+        commits_page = parse_bounded_int(request.query_params.get('commits_page'), 1, 1, 100)
+        commits_per_page = parse_bounded_int(
+            request.query_params.get('commits_per_page'), DEFAULT_COMMITS_PER_PAGE, 1, MAX_PER_PAGE
+        )
+        contributors_page = parse_bounded_int(request.query_params.get('contributors_page'), 1, 1, 100)
+        contributors_per_page = parse_bounded_int(
+            request.query_params.get('contributors_per_page'), DEFAULT_CONTRIBUTORS_PER_PAGE, 1, MAX_PER_PAGE
+        )
+
+        try:
+            enforce_client_rate_limit(_client_rate_key(request), scope='repo_search')
+            service = LiveGitHubRepositoryService()
+            payload = service.fetch_repository(
+                raw_name,
+                refresh=refresh,
+                commits_page=commits_page,
+                commits_per_page=commits_per_page,
+                contributors_page=contributors_page,
+                contributors_per_page=contributors_per_page,
+            )
+            return Response(payload)
+        except GitHubServiceError as exc:
+            response = Response(exc.to_payload(), status=exc.status_code)
+            if exc.extra.get('retry_after'):
+                response['Retry-After'] = str(exc.extra['retry_after'])
+            return response
+
+
+class LiveRepositoryCommitsView(APIView):
+    """GET /api/repositories/commits?name=owner/repo&page=2&per_page=10"""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        raw_name = request.query_params.get('name') or ''
+        page = parse_bounded_int(request.query_params.get('page'), 1, 1, 100)
+        per_page = parse_bounded_int(request.query_params.get('per_page'), DEFAULT_COMMITS_PER_PAGE, 1, MAX_PER_PAGE)
+        try:
+            enforce_client_rate_limit(_client_rate_key(request), scope='repo_commits')
+            service = LiveGitHubRepositoryService()
+            return Response(service.fetch_commits(raw_name, page=page, per_page=per_page))
+        except GitHubServiceError as exc:
+            response = Response(exc.to_payload(), status=exc.status_code)
+            if exc.extra.get('retry_after'):
+                response['Retry-After'] = str(exc.extra['retry_after'])
+            return response
+
+
+class LiveRepositoryContributorsView(APIView):
+    """GET /api/repositories/contributors?name=owner/repo&page=2&per_page=12"""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        raw_name = request.query_params.get('name') or ''
+        page = parse_bounded_int(request.query_params.get('page'), 1, 1, 100)
+        per_page = parse_bounded_int(
+            request.query_params.get('per_page'), DEFAULT_CONTRIBUTORS_PER_PAGE, 1, MAX_PER_PAGE
+        )
+        try:
+            enforce_client_rate_limit(_client_rate_key(request), scope='repo_contributors')
+            service = LiveGitHubRepositoryService()
+            return Response(service.fetch_contributors(raw_name, page=page, per_page=per_page))
+        except GitHubServiceError as exc:
+            response = Response(exc.to_payload(), status=exc.status_code)
+            if exc.extra.get('retry_after'):
+                response['Retry-After'] = str(exc.extra['retry_after'])
+            return response
+
+
+class LiveRepositorySuggestView(APIView):
+    """GET /api/repositories/suggest?q=react
+
+    Lightweight autocomplete combining indexed catalog matches with cached
+    GitHub Search suggestions.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        q = (request.query_params.get('q') or '').strip()
+        if len(q) < 2:
+            return Response({'results': []})
+
+        results = []
+        seen = set()
+
+        # Instant local catalog matches first (zero external API cost).
+        local_qs = (
+            Repository.objects.filter(
+                Q(full_name__icontains=q) | Q(name__icontains=q)
+            )
+            .only('id', 'full_name', 'description', 'language', 'stars')
+            .order_by('-stars')[:5]
+        )
+        for repo in local_qs:
+            key = repo.full_name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append({
+                'full_name': repo.full_name,
+                'description': (repo.description or '')[:140],
+                'language': repo.language,
+                'stargazers_count': int(repo.stars or 0),
+                'avatar_url': '',
+                'source': 'indexed',
+            })
+
+        # Fill with cached GitHub suggestions only when local matches are sparse or explicitly requested.
+        include_github = parse_bool_flag(request.query_params.get('github', '1'))
+        if include_github and len(results) < 6:
+            try:
+                enforce_client_rate_limit(_client_rate_key(request), scope='repo_suggest', limit=60)
+                service = LiveGitHubRepositoryService()
+                for item in service.suggest_repositories(q, limit=6):
+                    key = item['full_name'].lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    results.append(item)
+                    if len(results) >= 8:
+                        break
+            except GitHubServiceError:
+                pass
+
+        return Response({'results': results})

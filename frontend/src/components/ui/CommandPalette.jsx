@@ -9,6 +9,7 @@ import {
   IconCode,
   IconCompass,
   IconFlame,
+  IconGitHub,
   IconHome,
   IconSearch,
   IconSettings,
@@ -21,6 +22,7 @@ import {
 const NAV_COMMANDS = [
   { id: 'nav-home', label: 'Go to Overview', hint: 'Dashboard', to: '/', icon: IconHome },
   { id: 'nav-discover', label: 'Go to Discover', hint: 'Search & Filter', to: '/discover', icon: IconCompass },
+  { id: 'nav-live', label: 'Live GitHub Search', hint: 'Fetch Fresh Repo', to: '/live-search', icon: IconGitHub },
   { id: 'nav-trending', label: 'Go to Trending', hint: 'Top Ranked', to: '/trending', icon: IconFlame },
   { id: 'nav-rec', label: 'Go to Recommendations', hint: 'Personalized Issues', to: '/recommendations', icon: IconSparkles },
   { id: 'nav-lang', label: 'Explore by Language', hint: 'Language Analytics', to: '/languages', icon: IconCode },
@@ -104,6 +106,15 @@ function CommandPaletteDialog() {
       .forEach((item) => list.push({ type: 'nav', ...item }));
 
     list.push({
+      type: 'live',
+      id: 'live-github-search',
+      label: `Fetch "${query.trim()}" live from GitHub`,
+      hint: 'Live API',
+      query: query.trim(),
+      icon: IconGitHub,
+    });
+
+    list.push({
       type: 'search',
       id: 'ai-search',
       label: `Run AI search for "${query.trim()}"`,
@@ -126,6 +137,8 @@ function CommandPaletteDialog() {
       navigate(`/discover?language=${encodeURIComponent(item.language)}`);
     } else if (item.type === 'topic') {
       navigate(`/discover?topic=${encodeURIComponent(item.topic)}`);
+    } else if (item.type === 'live') {
+      navigate(`/live-search?name=${encodeURIComponent(item.query)}`);
     } else if (item.type === 'search') {
       recordSearch(item.query);
       navigate(`/discover?q=${encodeURIComponent(item.query)}`);

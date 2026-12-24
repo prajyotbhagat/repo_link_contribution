@@ -81,7 +81,14 @@ export async function apiFetch(path, options = {}) {
   }
 
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || data.error || JSON.stringify(data));
+  if (!res.ok) {
+    const err = new Error(data.detail || data.error || JSON.stringify(data));
+    err.status = res.status;
+    err.code = data.error || '';
+    err.retryAfter = data.retry_after ?? null;
+    err.rateLimitReset = data.rate_limit_reset ?? null;
+    throw err;
+  }
   return data;
 }
 
@@ -121,6 +128,41 @@ export async function getMe() {
 export const fetchRepos = (query = '', language = '', limit = 200, signal) =>
   apiFetch(
     `/repos/recommendations/?query=${encodeURIComponent(query)}&language=${encodeURIComponent(language)}&limit=${limit}`,
+    signal ? { signal } : undefined
+  );
+
+export const searchLiveRepository = (
+  name,
+  { refresh = false, commitsPage = 1, contributorsPage = 1, signal } = {}
+) => {
+  const params = new URLSearchParams({ name: String(name || '').trim() });
+  if (refresh) params.set('refresh', 'true');
+  if (commitsPage > 1) params.set('commits_page', String(commitsPage));
+  if (contributorsPage > 1) params.set('contributors_page', String(contributorsPage));
+  return apiFetch(`/repositories/search?${params.toString()}`, signal ? { signal } : undefined);
+};
+
+export const fetchLiveRepoCommits = (name, page = 1, perPage = 10, signal) => {
+  const params = new URLSearchParams({
+    name: String(name || '').trim(),
+    page: String(page),
+    per_page: String(perPage),
+  });
+  return apiFetch(`/repositories/commits?${params.toString()}`, signal ? { signal } : undefined);
+};
+
+export const fetchLiveRepoContributors = (name, page = 1, perPage = 12, signal) => {
+  const params = new URLSearchParams({
+    name: String(name || '').trim(),
+    page: String(page),
+    per_page: String(perPage),
+  });
+  return apiFetch(`/repositories/contributors?${params.toString()}`, signal ? { signal } : undefined);
+};
+
+export const suggestLiveRepositories = (query, signal) =>
+  apiFetch(
+    `/repositories/suggest?q=${encodeURIComponent(String(query || '').trim())}`,
     signal ? { signal } : undefined
   );
 
