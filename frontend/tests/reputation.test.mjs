@@ -13,6 +13,7 @@ let repMod;
 let dashMod;
 let discoverMod;
 let learnMod;
+let trackerMod;
 let primitivesMod;
 let AuthContext;
 let AppContext;
@@ -58,6 +59,7 @@ describe('RepoRadar Reputation Frontend', () => {
     dashMod = await viteServer.ssrLoadModule('/src/pages/Dashboard.jsx');
     discoverMod = await viteServer.ssrLoadModule('/src/pages/Discover.jsx');
     learnMod = await viteServer.ssrLoadModule('/src/pages/LearnGuide.jsx');
+    trackerMod = await viteServer.ssrLoadModule('/src/pages/SavedTracker.jsx');
     primitivesMod = await viteServer.ssrLoadModule('/src/components/ui/Primitives.jsx');
     AuthContext = (await viteServer.ssrLoadModule('/src/contexts/context.js')).AuthContext;
     AppContext = (await viteServer.ssrLoadModule('/src/contexts/app.js')).AppContext;
@@ -315,5 +317,37 @@ describe('RepoRadar Reputation Frontend', () => {
     );
     assert.match(learnHtml, /Learn with Guide/);
     assert.match(learnHtml, /Sign in to track your Learn with Guide journey/);
+  });
+
+  it('renders single unified sidebar and redesigned Contribution Tracker cleanly', () => {
+    const html = renderToStaticMarkup(
+      wrapProviders(
+        React.createElement(
+          MemoryRouter,
+          { initialEntries: ['/tracker'] },
+          React.createElement(trackerMod.default, { initial: 'in_progress' })
+        ),
+        { user: null }
+      )
+    );
+    // Exactly ONE sidebar rendered (no duplicate desktop/mobile sidebar)
+    const asideMatches = html.match(/<aside\b/g) || [];
+    assert.equal(asideMatches.length, 1);
+    assert.match(html, /Dashboard/);
+    assert.match(html, /Explore Repositories/);
+    assert.match(html, /Contribution Tracker/);
+    assert.match(html, /Learn with Guide/);
+    assert.match(html, /Leaderboard/);
+    assert.match(html, /Achievements/);
+    assert.match(html, /Profile/);
+    assert.match(html, /Settings/);
+    // Segmented tracker tabs and KPIs
+    assert.match(html, /Watched Repositories/);
+    assert.match(html, /Saved Issues &amp; Progress/);
+    assert.match(html, /In Progress/);
+    assert.match(html, /Under Review/);
+    assert.match(html, /Merged/);
+    assert.match(html, /Tracked Repositories/);
+    assert.match(html, /Active Contributions/);
   });
 });

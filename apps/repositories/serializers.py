@@ -39,7 +39,10 @@ class IssueSerializer(serializers.ModelSerializer):
     days_ago = serializers.SerializerMethodField()
     difficulty_label = serializers.SerializerMethodField()
     is_saved = serializers.SerializerMethodField()
+    repository_id = serializers.IntegerField(source='repository.id', read_only=True)
     repository_name = serializers.CharField(source='repository.full_name', read_only=True)
+    repository_language = serializers.CharField(source='repository.language', read_only=True, default='')
+    description_preview = serializers.SerializerMethodField()
 
     class Meta:
         model = Issue
@@ -48,8 +51,16 @@ class IssueSerializer(serializers.ModelSerializer):
             'state', 'labels', 'created_at', 'days_ago',
             'is_good_first_issue', 'ai_summary', 'ai_learning_guide', 'guide_structured', 'difficulty_score', 'difficulty', 'est_hours', 'comment_count',
             'difficulty_label', 'is_saved',
-            'repository_name',
+            'repository_id', 'repository_name', 'repository_language', 'description_preview',
         ]
+
+    def get_description_preview(self, obj):
+        raw = (obj.ai_summary or obj.body or '').strip()
+        if not raw:
+            return ''
+        # Collapse markdown/whitespace into a crisp 2-line preview
+        clean = ' '.join(raw.replace('`', '').replace('#', '').split())
+        return (clean[:180].rstrip() + '…') if len(clean) > 180 else clean
 
     def get_days_ago(self, obj):
         if not obj.created_at:

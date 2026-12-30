@@ -75,7 +75,15 @@ class UserProfile(models.Model):
 
 
 class SavedIssue(models.Model):
-    STATUS_CHOICES = [('saved', 'Saved'), ('in_progress', 'In progress'), ('merged', 'Merged')]
+    STATUS_CHOICES = [
+        ('saved', 'Saved'),
+        ('in_progress', 'In progress'),
+        ('under_review', 'Under review'),
+        ('changes_requested', 'Changes requested'),
+        ('approved', 'Approved'),
+        ('merged', 'Merged'),
+        ('closed', 'Closed'),
+    ]
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='saved_issues')
     issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name='saves')
     created_at = models.DateTimeField(auto_now_add=True)

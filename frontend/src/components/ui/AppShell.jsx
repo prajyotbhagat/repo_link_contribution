@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { fetchGitHubProfile, fetchReputationNotifications, markReputationNotificationsRead } from '../../api';
 import { useAuth } from '../../contexts/auth';
 import { useApp } from '../../contexts/app';
@@ -8,54 +8,40 @@ import CommandPalette from './CommandPalette';
 import RepoPreviewDrawer from './RepoPreviewDrawer';
 import { AuthModal, ToastContainer } from './Primitives';
 import {
-  IconActivity,
+  IconAward,
   IconBell,
-  IconBookmark,
+  IconBookOpen,
   IconChevronLeft,
   IconChevronRight,
-  IconClock,
-  IconCode,
   IconCompass,
-  IconFlame,
   IconGitHub,
-  IconHome,
-  IconList,
+  IconGitPullRequest,
+  IconLayoutDashboard,
   IconMenu,
   IconMoon,
   IconSearch,
   IconSettings,
-  IconShield,
-  IconSparkles,
   IconSun,
-  IconTag,
+  IconTrophy,
   IconUser,
   IconX,
   RadarLogo,
 } from './Icons';
 
-const PRIMARY_NAV = [
-  { to: '/', label: 'Overview', icon: IconHome, end: true },
-  { to: '/discover', label: 'Discover', icon: IconCompass },
-  { to: '/live-search', label: 'Live GitHub', icon: IconGitHub },
-  { to: '/trending', label: 'Trending', icon: IconFlame },
-  { to: '/recommendations', label: 'Recommendations', icon: IconSparkles },
-  { to: '/languages', label: 'By Language', icon: IconCode },
-  { to: '/topics', label: 'By Topics', icon: IconTag },
-  { to: '/saved', label: 'Saved', icon: IconBookmark },
-  { to: '/recent', label: 'Recently Viewed', icon: IconClock },
-  { to: '/activity', label: 'Activity', icon: IconActivity },
-];
-
-const WORKFLOW_NAV = [
-  { to: '/learn', label: 'Learn with Guide', icon: IconSparkles },
-  { to: '/tracker', label: 'Issue Tracker', icon: IconList },
-  { to: '/reputation', label: 'Reputation', icon: IconUser },
-  { to: '/leaderboard', label: 'Leaderboard', icon: IconActivity },
-  { to: '/maintainer', label: 'Maintainer', icon: IconShield },
+const UNIFIED_NAV = [
+  { to: '/', label: 'Dashboard', icon: IconLayoutDashboard, end: true },
+  { to: '/discover', label: 'Explore Repositories', icon: IconCompass },
+  { to: '/tracker', label: 'Contribution Tracker', icon: IconGitPullRequest, aliases: ['/saved', '/workspace'] },
+  { to: '/learn', label: 'Learn with Guide', icon: IconBookOpen },
+  { to: '/leaderboard', label: 'Leaderboard', icon: IconTrophy },
+  { to: '/reputation', label: 'Achievements', icon: IconAward },
+  { to: '/onboarding', label: 'Profile', icon: IconUser, aliases: ['/profile'] },
+  { to: '/settings', label: 'Settings', icon: IconSettings },
 ];
 
 export default function AppShell({ children, title, subtitle, actions }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, logout } = useAuth();
   const {
     theme,
@@ -116,6 +102,22 @@ export default function AppShell({ children, title, subtitle, actions }) {
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
+
+  // Prevent mobile drawer from ever remaining open alongside the desktop sidebar
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(min-width: 981px)');
+    const handleChange = (e) => {
+      if (e.matches) setMobileNavOpen(false);
+    };
+    if (mq.matches && mobileNavOpen) {
+      Promise.resolve().then(() => setMobileNavOpen(false));
+    }
+    if (mq.addEventListener) mq.addEventListener('change', handleChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', handleChange);
+    };
+  }, [mobileNavOpen, setMobileNavOpen]);
 
   const notifications = useMemo(() => {
     if (!user) return [];
@@ -184,38 +186,20 @@ export default function AppShell({ children, title, subtitle, actions }) {
 
       <div className="rr-sidebar-scroll">
         <nav className="rr-nav-group" aria-label="Main navigation">
-          {(!sidebarCollapsed || isMobile) && <div className="rr-nav-label">Discovery</div>}
-          {PRIMARY_NAV.map((item) => {
+          {UNIFIED_NAV.map((item) => {
             const Icon = item.icon;
+            const isAliasActive = Array.isArray(item.aliases) && item.aliases.some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`));
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.end}
                 onClick={() => isMobile && setMobileNavOpen(false)}
-                className={({ isActive }) => `rr-nav-item ${isActive ? 'is-active' : ''}`}
-                title={sidebarCollapsed && !isMobile ? item.label : undefined}
+                className={({ isActive }) => `rr-nav-item ${isActive || isAliasActive ? 'is-active' : ''}`}
+                data-tooltip={sidebarCollapsed && !isMobile ? item.label : undefined}
+                aria-label={item.label}
               >
-                <Icon size={16} />
-                {(!sidebarCollapsed || isMobile) && <span>{item.label}</span>}
-              </NavLink>
-            );
-          })}
-        </nav>
-
-        <nav className="rr-nav-group" aria-label="Contributor tools">
-          {(!sidebarCollapsed || isMobile) && <div className="rr-nav-label">Workspace</div>}
-          {WORKFLOW_NAV.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                onClick={() => isMobile && setMobileNavOpen(false)}
-                className={({ isActive }) => `rr-nav-item ${isActive ? 'is-active' : ''}`}
-                title={sidebarCollapsed && !isMobile ? item.label : undefined}
-              >
-                <Icon size={16} />
+                <Icon size={17} />
                 {(!sidebarCollapsed || isMobile) && <span>{item.label}</span>}
               </NavLink>
             );
@@ -224,33 +208,14 @@ export default function AppShell({ children, title, subtitle, actions }) {
       </div>
 
       <div className="rr-sidebar-bottom">
-        <NavLink
-          to="/onboarding"
-          onClick={() => isMobile && setMobileNavOpen(false)}
-          className={({ isActive }) => `rr-nav-item ${isActive ? 'is-active' : ''}`}
-          title={sidebarCollapsed && !isMobile ? 'Contributor Profile' : undefined}
-        >
-          <IconUser size={16} />
-          {(!sidebarCollapsed || isMobile) && <span>Profile &amp; Skills</span>}
-        </NavLink>
-
-        <NavLink
-          to="/settings"
-          onClick={() => isMobile && setMobileNavOpen(false)}
-          className={({ isActive }) => `rr-nav-item ${isActive ? 'is-active' : ''}`}
-          title={sidebarCollapsed && !isMobile ? 'Settings' : undefined}
-        >
-          <IconSettings size={16} />
-          {(!sidebarCollapsed || isMobile) && <span>Settings</span>}
-        </NavLink>
-
         <button
           type="button"
           className="rr-nav-item"
           onClick={toggleTheme}
-          title={sidebarCollapsed && !isMobile ? `Theme: ${theme}` : undefined}
+          data-tooltip={sidebarCollapsed && !isMobile ? `Theme: ${theme === 'dark' ? 'Dark' : 'Light'}` : undefined}
+          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
         >
-          {theme === 'dark' ? <IconMoon size={16} /> : <IconSun size={16} />}
+          {theme === 'dark' ? <IconMoon size={17} /> : <IconSun size={17} />}
           {(!sidebarCollapsed || isMobile) && (
             <span className="rr-theme-row">
               <span>Theme</span>

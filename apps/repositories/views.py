@@ -357,7 +357,44 @@ class SavedIssuesView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     def get(self, request):
         saved = SavedIssue.objects.filter(user=request.user).select_related('issue__repository').order_by('-updated_at')
-        return Response({'results': [{'id': x.id, 'status': x.status, 'issue': IssueSerializer(x.issue, context={'request': request}).data} for x in saved]})
+        results = [
+            {
+                'id': x.id,
+                'status': x.status,
+                'updated_at': x.updated_at.isoformat() if x.updated_at else None,
+                'issue': IssueSerializer(x.issue, context={'request': request}).data,
+            }
+            for x in saved
+        ]
+        # Authoritative contribution counts per repository from the user's linked GitHub identity
+        user_contributions_by_repo = {}
+        try:
+            from django.db.models import Count
+            from apps.reputation.models import Contribution as RepContribution, GitHubIdentity
+            identity = GitHubIdentity.objects.filter(user=request.user).first()
+            if identity:
+                rows = (
+                    RepContribution.objects.filter(identity=identity, verification_status='verified')
+                    .values('repository_full_name')
+                    .annotate(c=Count('id'))
+                )
+                user_contributions_by_repo = {
+                    (r['repository_full_name'] or '').lower(): r['c']
+                    for r in rows if r.get('repository_full_name')
+                }
+        except Exception:
+            user_contributions_by_repo = {}
+
+        status_counts = {}
+        for item in results:
+            st = item['status']
+            status_counts[st] = status_counts.get(st, 0) + 1
+
+        return Response({
+            'results': results,
+            'status_counts': status_counts,
+            'user_contributions_by_repo': user_contributions_by_repo,
+        })
     def post(self, request):
         issue = Issue.objects.filter(id=request.data.get('issue_id')).first()
         if not issue: return Response({'detail': 'Issue not found.'}, status=404)
