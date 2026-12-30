@@ -2,7 +2,8 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 from apps.repositories.models import RepositoryClaim
-from apps.reputation.models import Contribution, DeveloperBadge, ReputationNotification
+from apps.reputation.models import Contribution, DeveloperBadge, UserLearningProgress
+from apps.reputation.services.notifications import notify_user_once
 
 DEFAULT_BADGE_THRESHOLDS = {
     'first_merged_pr': {'merged_prs': 1},
@@ -13,6 +14,11 @@ DEFAULT_BADGE_THRESHOLDS = {
     'open_source_maintainer': {'reviews': 10},
     'consistent_contributor': {'distinct_weeks_90d': 4},
     'multi_language_developer': {'distinct_languages': 3},
+    'first_repository_creator': {'repos_created': 1},
+    'first_commit_author': {'commits': 1},
+    'first_code_reviewer': {'reviews': 1},
+    'discussion_participant': {'discussions': 1},
+    'learning_guide_achiever': {'milestones_completed': 5},
 }
 
 
@@ -74,6 +80,36 @@ BADGE_CATALOG = [
         'description': 'Earned verified reputation across 3 or more programming languages.',
         'tier': 'gold',
     },
+    {
+        'slug': 'first_repository_creator',
+        'name': 'Repository Creator',
+        'description': 'Created your first public GitHub repository.',
+        'tier': 'bronze',
+    },
+    {
+        'slug': 'first_commit_author',
+        'name': 'First Commit',
+        'description': 'Authored and pushed your first verified commit on GitHub.',
+        'tier': 'bronze',
+    },
+    {
+        'slug': 'first_code_reviewer',
+        'name': 'Code Reviewer',
+        'description': 'Submitted your first verified review on another developer’s PR.',
+        'tier': 'bronze',
+    },
+    {
+        'slug': 'discussion_participant',
+        'name': 'Community Voice',
+        'description': 'Participated in a verified GitHub Discussion.',
+        'tier': 'bronze',
+    },
+    {
+        'slug': 'learning_guide_achiever',
+        'name': 'Guide Graduate',
+        'description': 'Completed 5 or more milestones in Learn with Guide.',
+        'tier': 'silver',
+    },
 ]
 
 
@@ -96,6 +132,15 @@ def _compute_badge_checks(identity, reputation) -> dict:
 
     distinct_languages = len([k for k, v in (reputation.language_xp or {}).items() if k and v > 0])
 
+    repos_created = verified_qs.filter(contribution_type='repo_created').count()
+    commits_count = verified_qs.filter(contribution_type='commit').count()
+    discussions_count = verified_qs.filter(contribution_type__in=['discussion', 'discussion_comment']).count()
+    milestones_completed = (
+        UserLearningProgress.objects.filter(user_id=identity.user_id, status='completed').count()
+        if identity.user_id
+        else 0
+    )
+
     t_first = int(thresholds['first_merged_pr']['merged_prs'])
     t_ten = int(thresholds['ten_merged_prs']['merged_prs'])
     t_fifty = int(thresholds['fifty_verified_contributions']['verified_contributions'])
@@ -104,6 +149,11 @@ def _compute_badge_checks(identity, reputation) -> dict:
     t_revs = int(thresholds['open_source_maintainer']['reviews'])
     t_weeks = int(thresholds['consistent_contributor']['distinct_weeks_90d'])
     t_langs = int(thresholds['multi_language_developer']['distinct_languages'])
+    t_repo_c = int(thresholds['first_repository_creator']['repos_created'])
+    t_commit = int(thresholds['first_commit_author']['commits'])
+    t_rev1 = int(thresholds['first_code_reviewer']['reviews'])
+    t_disc = int(thresholds['discussion_participant']['discussions'])
+    t_mile = int(thresholds['learning_guide_achiever']['milestones_completed'])
 
     return {
         'first_merged_pr': (
@@ -137,6 +187,26 @@ def _compute_badge_checks(identity, reputation) -> dict:
         'multi_language_developer': (
             distinct_languages >= t_langs,
             {'distinct_languages': distinct_languages, 'target': t_langs},
+        ),
+        'first_repository_creator': (
+            repos_created >= t_repo_c,
+            {'repos_created': repos_created, 'target': t_repo_c},
+        ),
+        'first_commit_author': (
+            commits_count >= t_commit,
+            {'commits_count': commits_count, 'target': t_commit},
+        ),
+        'first_code_reviewer': (
+            reputation.reviews_count >= t_rev1,
+            {'reviews_count': reputation.reviews_count, 'target': t_rev1},
+        ),
+        'discussion_participant': (
+            discussions_count >= t_disc,
+            {'discussions_count': discussions_count, 'target': t_disc},
+        ),
+        'learning_guide_achiever': (
+            milestones_completed >= t_mile,
+            {'milestones_completed': milestones_completed, 'target': t_mile},
         ),
     }
 
@@ -191,10 +261,11 @@ def evaluate_and_award_badges(identity, reputation) -> list[DeveloperBadge]:
             )
             if created:
                 newly_awarded.append(badge)
-                ReputationNotification.objects.create(
-                    user=identity.user,
+                notify_user_once(
                     identity=identity,
+                    user=identity.user,
                     kind='badge_earned',
+                    idempotency_key=f"badge:{identity.id}:{badge.slug}",
                     title=f"Badge earned: {badge.name}",
                     message=badge.description,
                     metadata={'slug': badge.slug, 'tier': badge.tier},

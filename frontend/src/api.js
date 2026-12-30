@@ -277,6 +277,22 @@ export const disconnectGitHub = () =>
   apiFetch('/github/connect/', { method: 'POST', body: JSON.stringify({ disconnect: true }) });
 export const syncGitHub = (backfill = false) =>
   apiFetch('/github/sync/', { method: 'POST', body: JSON.stringify({ backfill }) });
+export const fetchGitHubSyncStatus = () => apiFetch('/github/sync/status/');
+export const retryGitHubSync = () =>
+  apiFetch('/github/sync/retry/', { method: 'POST' });
+export const fetchSyncSnapshot = () => apiFetch('/sync/snapshot/');
+export const fetchScoreBreakdown = () => apiFetch('/reputation/score-breakdown/');
+
+export const fetchLearningMilestones = () => apiFetch('/learning/milestones/');
+export const completeLearningMilestone = (slug) =>
+  apiFetch(`/learning/milestones/${encodeURIComponent(slug)}/complete/`, { method: 'POST' });
+export const fetchGuideProgress = (issueId) =>
+  apiFetch(`/learning/guides/${issueId}/progress/`);
+export const updateGuideStepProgress = (issueId, stepIndex, completed = true) =>
+  apiFetch(`/learning/guides/${issueId}/progress/`, {
+    method: 'POST',
+    body: JSON.stringify({ step_index: stepIndex, completed }),
+  });
 
 export const fetchCompanionProfile = () => apiFetch('/companion/profile/');
 export const updateCompanionProfile = (data) =>

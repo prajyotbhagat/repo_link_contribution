@@ -12,6 +12,7 @@ import {
   fetchLeaderboardFilters,
   fetchReputationNotifications,
   markReputationNotificationsRead,
+  retryGitHubSync,
   syncGitHub,
 } from '../api';
 import { useAuth } from '../contexts/auth';
@@ -40,6 +41,9 @@ const CONTRIB_TYPE_LABELS = {
   accepted_issue_resolution: 'Issue Resolution',
   meaningful_bug_report: 'Bug Report',
   verified_release_contribution: 'Release',
+  repo_created: 'Repo Created',
+  discussion: 'Discussion',
+  discussion_comment: 'Discussion Reply',
   pr_opened: 'Opened PR',
   commit: 'Commit',
 };
@@ -63,7 +67,11 @@ const TYPE_OPTIONS = [
   ['accepted_issue_resolution', 'Issue Resolution'],
   ['meaningful_bug_report', 'Bug Report'],
   ['verified_release_contribution', 'Release'],
+  ['repo_created', 'Repo Created'],
+  ['discussion', 'Discussion'],
+  ['discussion_comment', 'Discussion Reply'],
   ['pr_opened', 'Opened PR'],
+  ['commit', 'Commit'],
 ];
 
 function formatDate(iso) {
@@ -160,6 +168,8 @@ function ProfileContent({
   notifications = [],
   unreadCount = 0,
   onMarkAllRead,
+  onRetrySync,
+  syncVersion = 0,
 }) {
   const [contribState, setContribState] = useState({
     loading: true,
@@ -219,7 +229,7 @@ function ProfileContent({
     };
   }, [d.username, contribPage, statusFilter, typeFilter, sortOrder]);
 
-  useEffect(() => loadContributions(), [loadContributions]);
+  useEffect(() => loadContributions(), [loadContributions, syncVersion]);
 
   useEffect(() => {
     let active = true;
@@ -231,7 +241,7 @@ function ProfileContent({
     return () => {
       active = false;
     };
-  }, [d.username]);
+  }, [d.username, syncVersion]);
 
   const langEntries = Object.entries(r.language_xp || {}).sort((a, b) => b[1] - a[1]);
   const maxLangXp = Math.max(1, ...langEntries.map(([, v]) => v));
@@ -345,11 +355,30 @@ function ProfileContent({
         </div>
         {mine && (
           <div className="rr-breakdown-pill">
-            <small>Last Sync</small>
-            <strong className="rr-mono">{d.last_synced_at ? formatDate(d.last_synced_at) : d.sync_status || 'Ready'}</strong>
+            <small>Sync Status</small>
+            <strong className={`rr-sync-label st-${data.sync_state?.status || d.sync_status || 'idle'}`}>
+              {(data.sync_state?.status || d.sync_status || 'Ready').replace('_', ' ')}
+            </strong>
+            {(data.sync_state?.last_synced_at || d.last_synced_at) && (
+              <span className="rr-rep-stat-hint">
+                {formatDate(data.sync_state?.last_synced_at || d.last_synced_at)}
+              </span>
+            )}
           </div>
         )}
       </section>
+
+      {mine && data.sync_state?.status === 'error' && (
+        <div className="rr-panel rr-sync-error-banner">
+          <div>
+            <strong>GitHub synchronization failed</strong>
+            <p className="rr-muted-copy">{data.sync_state.last_error || 'Temporary error while communicating with GitHub.'}</p>
+          </div>
+          <Button size="sm" onClick={onRetrySync} disabled={syncBusy}>
+            <IconRefresh size={14} /> Retry Sync
+          </Button>
+        </div>
+      )}
 
       {/* Activity graph + Expertise */}
       <section className="rr-rep-grid">
@@ -601,7 +630,7 @@ function ProfileContent({
 
 export function ReputationDashboard() {
   const { user } = useAuth();
-  const { addToast, setAuthModalOpen } = useApp();
+  const { addToast, setAuthModalOpen, syncVersion, refreshSyncSnapshot } = useApp();
   const location = useLocation();
   const [profileState, setProfileState] = useState({
     loading: false,
@@ -651,7 +680,7 @@ export function ReputationDashboard() {
     };
   }, [user]);
 
-  useEffect(() => loadDashboard(), [loadDashboard]);
+  useEffect(() => loadDashboard(), [loadDashboard, syncVersion]);
 
   // Handle both SPA query OAuth callback (?code=...&state=...) and server-redirect (?github=connected)
   useEffect(() => {
@@ -696,7 +725,26 @@ export function ReputationDashboard() {
     try {
       await syncGitHub(backfill);
       addToast(backfill ? 'Historical GitHub backfill queued.' : 'GitHub sync queued.', 'success');
-      setTimeout(() => loadDashboard(), 1500);
+      setTimeout(() => {
+        loadDashboard();
+        refreshSyncSnapshot?.({ announce: true });
+      }, 1500);
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleRetrySync = async () => {
+    setSyncBusy(true);
+    try {
+      await retryGitHubSync();
+      addToast('GitHub sync retry queued.', 'success');
+      setTimeout(() => {
+        loadDashboard();
+        refreshSyncSnapshot?.({ announce: true });
+      }, 1500);
     } catch (err) {
       addToast(err.message, 'error');
     } finally {
@@ -757,6 +805,8 @@ export function ReputationDashboard() {
           notifications={notifications}
           unreadCount={unreadCount}
           onMarkAllRead={handleMarkAllRead}
+          onRetrySync={handleRetrySync}
+          syncVersion={syncVersion}
         />
       ) : !profileState.oauthConfigured ? (
         <article className="rr-rep-panel rr-oauth-setup-card">

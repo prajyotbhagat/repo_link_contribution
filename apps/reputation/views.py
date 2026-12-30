@@ -14,14 +14,19 @@ from rest_framework.views import APIView
 from .models import (
     AuditLog,
     Contribution,
+    ContributionScore,
     DeveloperReputation,
     GitHubIdentity,
     GitHubInstallation,
+    GitHubSyncState,
+    GuideStepProgress,
     ReputationNotification,
     WebhookEvent,
 )
+from apps.repositories.models import Issue as RepoIssue
 from .serializers import BadgeSerializer, ContributionSerializer, DeveloperIdentitySerializer, NotificationSerializer
 from .services.badges import get_badge_catalog
+from .services.events import bump_identity_version, get_or_create_sync_state
 from .services.github_oauth import (
     build_oauth_authorize_url,
     connect_github_account,
@@ -29,11 +34,76 @@ from .services.github_oauth import (
     is_oauth_configured,
     verify_oauth_state,
 )
+from .services.learning import (
+    classify_guide_step,
+    complete_manual_milestone,
+    evaluate_issue_guide_steps,
+    get_learning_journey_payload,
+)
 from .services.levels import compute_level
 from .services.ranking import get_developer_ranks, get_leaderboard, get_leaderboard_filters
-from .services.scoring import award_contribution_score, rebuild_developer_reputation, reverse_contribution_score
+from .services.scoring import (
+    award_contribution_score,
+    get_scoring_config,
+    get_scoring_rule_version,
+    rebuild_developer_reputation,
+    reverse_contribution_score,
+)
 from .services.webhook_processor import SUPPORTED_WEBHOOK_EVENTS, verify_github_signature
 from .tasks import process_webhook_event_task, sync_identity_task
+
+
+def _serialize_sync_state(identity: GitHubIdentity | None) -> dict:
+    if not identity:
+        return {
+            'status': 'disconnected',
+            'initial_backfill_completed': False,
+            'last_synced_at': None,
+            'last_success_at': None,
+            'next_retry_at': None,
+            'consecutive_failures': 0,
+            'last_error': '',
+            'last_summary': {},
+            'rate_limit_remaining': None,
+            'state_version': 0,
+        }
+    st = GitHubSyncState.objects.filter(identity=identity).first()
+    if not st:
+        return {
+            'status': identity.sync_status or 'idle',
+            'initial_backfill_completed': False,
+            'last_synced_at': identity.last_synced_at.isoformat() if identity.last_synced_at else None,
+            'last_success_at': identity.last_synced_at.isoformat() if identity.last_synced_at else None,
+            'next_retry_at': None,
+            'consecutive_failures': 0,
+            'last_error': '',
+            'last_summary': {},
+            'rate_limit_remaining': None,
+            'state_version': 1,
+        }
+    return {
+        'status': st.status,
+        'initial_backfill_completed': st.initial_backfill_completed,
+        'last_started_at': st.last_started_at.isoformat() if st.last_started_at else None,
+        'last_synced_at': st.last_synced_at.isoformat() if st.last_synced_at else None,
+        'last_success_at': st.last_success_at.isoformat() if st.last_success_at else None,
+        'next_retry_at': st.next_retry_at.isoformat() if st.next_retry_at else None,
+        'consecutive_failures': st.consecutive_failures,
+        'last_error': st.last_error,
+        'last_summary': st.last_summary or {},
+        'rate_limit_remaining': st.rate_limit_remaining,
+        'rate_limit_reset_at': st.rate_limit_reset_at.isoformat() if st.rate_limit_reset_at else None,
+        'state_version': st.state_version,
+    }
+
+
+def _safe_delay(task, *args, **kwargs) -> bool:
+    """Queue a Celery task safely without crashing the HTTP request during temporary Redis outages."""
+    try:
+        task.delay(*args, **kwargs)
+        return True
+    except Exception:
+        return False
 
 
 def _page_params(request):
@@ -82,6 +152,7 @@ def _identity_payload(identity: GitHubIdentity) -> dict:
         'ranks': get_developer_ranks(identity),
         'badges': BadgeSerializer(identity.badges.all(), many=True).data,
         'badge_catalog': get_badge_catalog(identity, rep),
+        'sync_state': _serialize_sync_state(identity),
     }
 
 
@@ -108,7 +179,8 @@ class GitHubConnectView(APIView):
                 return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
             except (ValueError, TypeError) as exc:
                 return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-            sync_identity_task.delay(identity.id, backfill=True)
+            get_or_create_sync_state(identity)
+            _safe_delay(sync_identity_task, identity.id, backfill=True)
             return Response(_identity_payload(identity), status=status.HTTP_201_CREATED)
         url, oauth_state = build_oauth_authorize_url(
             user_id=request.user.id,
@@ -176,7 +248,8 @@ class GitHubOAuthCallbackView(APIView):
             identity = connect_github_account(user=user, code=code)
         except (ValueError, PermissionError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        sync_identity_task.delay(identity.id, backfill=True)
+        get_or_create_sync_state(identity)
+        _safe_delay(sync_identity_task, identity.id, backfill=True)
         return HttpResponseRedirect(success_url)
 
 
@@ -187,8 +260,56 @@ class GitHubSyncView(APIView):
         identity = GitHubIdentity.objects.filter(user=request.user).first()
         if not identity or not identity.oauth_access_token_encrypted:
             return Response({'detail': 'Connect GitHub before requesting a sync.'}, status=status.HTTP_409_CONFLICT)
-        sync_identity_task.delay(identity.id, backfill=bool(request.data.get('backfill')))
-        return Response({'accepted': True, 'sync_status': 'queued'}, status=status.HTTP_202_ACCEPTED)
+        sync_state = get_or_create_sync_state(identity)
+        backfill = bool(request.data.get('backfill'))
+        sync_state.status = 'queued'
+        sync_state.save(update_fields=['status', 'updated_at'])
+        queued = _safe_delay(sync_identity_task, identity.id, backfill=backfill)
+        return Response(
+            {
+                'accepted': True,
+                'queued': queued,
+                'sync_status': 'queued' if queued else 'pending_retry',
+                'sync_state': _serialize_sync_state(identity),
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class GitHubSyncStatusView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        identity = GitHubIdentity.objects.filter(user=request.user).first()
+        return Response({
+            'connected': bool(identity),
+            'username': identity.username if identity else '',
+            'sync_state': _serialize_sync_state(identity),
+        })
+
+
+class GitHubSyncRetryView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        identity = GitHubIdentity.objects.filter(user=request.user).first()
+        if not identity or not identity.oauth_access_token_encrypted:
+            return Response({'detail': 'Connect GitHub before retrying sync.'}, status=status.HTTP_409_CONFLICT)
+        sync_state = get_or_create_sync_state(identity)
+        sync_state.status = 'queued'
+        sync_state.next_retry_at = None
+        sync_state.last_error = ''
+        sync_state.save(update_fields=['status', 'next_retry_at', 'last_error', 'updated_at'])
+        queued = _safe_delay(sync_identity_task, identity.id, backfill=not sync_state.initial_backfill_completed)
+        return Response(
+            {
+                'accepted': True,
+                'queued': queued,
+                'sync_status': 'queued' if queued else 'pending_retry',
+                'sync_state': _serialize_sync_state(identity),
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class GitHubWebhookView(APIView):
@@ -228,7 +349,7 @@ class GitHubWebhookView(APIView):
         if not created:
             return Response({'accepted': True, 'duplicate': True, 'delivery_id': delivery_id}, status=status.HTTP_202_ACCEPTED)
         if event_type in SUPPORTED_WEBHOOK_EVENTS:
-            process_webhook_event_task.delay(event.id)
+            _safe_delay(process_webhook_event_task, event.id)
         return Response(
             {'accepted': True, 'delivery_id': delivery_id, 'supported': event_type in SUPPORTED_WEBHOOK_EVENTS},
             status=status.HTTP_202_ACCEPTED,
@@ -415,3 +536,173 @@ class AdminContributionReviewView(APIView):
             return Response({'detail': 'Invalid action. Use approve, reverse, or reject.'}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(ContributionSerializer(contribution).data)
+
+
+class LearningMilestonesView(APIView):
+    """Return the user's Learn with Guide journey with automatic GitHub verification evidence."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        return Response(get_learning_journey_payload(request.user, evaluate=True))
+
+
+class LearningMilestoneCompleteView(APIView):
+    """Allow manual completion ONLY for non-verifiable educational milestones."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, slug):
+        try:
+            complete_manual_milestone(request.user, slug)
+        except LookupError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except PermissionError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+
+        identity = GitHubIdentity.objects.filter(user=request.user).first()
+        if identity:
+            rebuild_developer_reputation(identity)
+            bump_identity_version(identity)
+        return Response(get_learning_journey_payload(request.user, evaluate=True))
+
+
+class GuideProgressView(APIView):
+    """Hybrid progress for issue-specific LearnWithBugsGuide steps (auto GitHub + persisted manual steps)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, issue_id):
+        issue = get_object_or_404(RepoIssue.objects.select_related('repository'), pk=issue_id)
+        return Response(evaluate_issue_guide_steps(request.user, issue))
+
+    def post(self, request, issue_id):
+        issue = get_object_or_404(RepoIssue.objects.select_related('repository'), pk=issue_id)
+        try:
+            step_index = int(request.data.get('step_index'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'Valid step_index is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        guide = issue.guide_structured if isinstance(issue.guide_structured, dict) else {}
+        raw_steps = guide.get('steps') or []
+        if step_index < 0 or step_index >= len(raw_steps):
+            return Response({'detail': 'step_index out of range.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        step = raw_steps[step_index] if isinstance(raw_steps[step_index], dict) else {}
+        mode, _ = classify_guide_step(step)
+        if mode == 'automatic':
+            return Response(
+                {'detail': 'This step is verified automatically from your GitHub activity and cannot be toggled manually.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        is_completed = bool(request.data.get('completed', True))
+        GuideStepProgress.objects.update_or_create(
+            user=request.user,
+            issue=issue,
+            step_index=step_index,
+            defaults={
+                'step_title': str(step.get('title') or f"Step {step_index + 1}")[:255],
+                'verification_mode': 'manual',
+                'is_completed': is_completed,
+                'completed_via': 'manual' if is_completed else '',
+                'completed_at': timezone.now() if is_completed else None,
+            },
+        )
+        return Response(evaluate_issue_guide_steps(request.user, issue))
+
+
+class SyncSnapshotView(APIView):
+    """Lightweight unified live snapshot powering Dashboard, AppShell, Profile, Learning & Notifications."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        identity = GitHubIdentity.objects.filter(user=request.user).first()
+        sync_state = _serialize_sync_state(identity)
+        notifs_qs = ReputationNotification.objects.filter(user=request.user)
+        unread_count = notifs_qs.filter(is_read=False).count()
+
+        reputation = None
+        ranks = {'global_rank': None, 'monthly_rank': None, 'rolling_90d_rank': None}
+        badges_count = 0
+        recent_contributions = []
+
+        if identity:
+            rep = DeveloperReputation.objects.filter(identity=identity).first() or rebuild_developer_reputation(identity)
+            level_progress = compute_level(rep.total_xp)
+            reputation = {
+                'total_xp': rep.total_xp,
+                'monthly_xp': rep.monthly_xp,
+                'rolling_90d_xp': rep.rolling_90d_xp,
+                'level': rep.level,
+                'level_title': rep.level_title,
+                'level_progress': level_progress,
+                'verified_contributions_count': rep.verified_contributions_count,
+                'merged_prs_count': rep.merged_prs_count,
+                'reviews_count': rep.reviews_count,
+                'issues_count': rep.issues_count,
+                'docs_prs_count': rep.docs_prs_count,
+                'distinct_repositories_count': rep.distinct_repositories_count,
+            }
+            ranks = get_developer_ranks(identity)
+            badges_count = identity.badges.count()
+            recent_qs = (
+                Contribution.objects.filter(identity=identity)
+                .prefetch_related('score_transactions')
+                .order_by('-occurred_at')[:5]
+            )
+            recent_contributions = ContributionSerializer(recent_qs, many=True).data
+
+        learning = get_learning_journey_payload(request.user, evaluate=False)
+
+        return Response({
+            'connected': bool(identity),
+            'username': identity.username if identity else '',
+            'state_version': sync_state['state_version'],
+            'sync_state': sync_state,
+            'reputation': reputation,
+            'ranks': ranks,
+            'badges_count': badges_count,
+            'recent_contributions': recent_contributions,
+            'learning_summary': learning['summary'],
+            'notifications': {
+                'unread_count': unread_count,
+                'results': NotificationSerializer(notifs_qs[:15], many=True).data,
+            },
+        })
+
+
+class ScoreBreakdownView(APIView):
+    """Transparent scoring configuration and personal ledger breakdown."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        identity = GitHubIdentity.objects.filter(user=request.user).first()
+        transactions = []
+        if identity:
+            tx_qs = (
+                ContributionScore.objects.filter(identity=identity)
+                .select_related('contribution')
+                .order_by('-created_at')[:50]
+            )
+            transactions = [
+                {
+                    'id': str(tx.id),
+                    'contribution_type': tx.contribution_type,
+                    'transaction_type': tx.transaction_type,
+                    'base_points': tx.base_points,
+                    'impact_multiplier': tx.impact_multiplier,
+                    'final_points': tx.final_points,
+                    'scoring_rule_version': tx.scoring_rule_version,
+                    'calculation_details': tx.calculation_details,
+                    'reason': tx.reason,
+                    'repository_full_name': tx.contribution.repository_full_name if tx.contribution_id else '',
+                    'github_url': tx.contribution.github_url if tx.contribution_id else '',
+                    'created_at': tx.created_at.isoformat(),
+                }
+                for tx in tx_qs
+            ]
+        return Response({
+            'rule_version': get_scoring_rule_version(),
+            'scoring_config': get_scoring_config(),
+            'transactions': transactions,
+        })

@@ -8,12 +8,15 @@ from apps.crawler.github_app import GitHubAppAuth
 from apps.repositories.models import Repository
 from apps.reputation.models import GitHubInstallation, WebhookEvent
 from apps.reputation.services.verification import (
+    process_discussion_comment_event,
+    process_discussion_event,
     process_issue_comment_event,
     process_issue_event,
     process_pull_request_event,
     process_pull_request_review_event,
     process_push_event,
     process_release_event,
+    process_repository_event,
 )
 
 logger = logging.getLogger(__name__)
@@ -24,6 +27,9 @@ SUPPORTED_WEBHOOK_EVENTS = {
     'pull_request_review_comment',
     'issues',
     'issue_comment',
+    'discussion',
+    'discussion_comment',
+    'repository',
     'push',
     'release',
     'installation',
@@ -273,6 +279,40 @@ def process_webhook_event(event: WebhookEvent) -> str:
 
         elif etype == 'push':
             process_push_event(payload=payload, source='webhook')
+            event.status = 'processed'
+
+        elif etype == 'repository':
+            process_repository_event(
+                action=action,
+                repo_payload=repo_payload,
+                sender=payload.get('sender') or {},
+                source='webhook',
+                webhook_event=event,
+            )
+            event.status = 'processed'
+
+        elif etype == 'discussion':
+            discussion = payload.get('discussion') or {}
+            process_discussion_event(
+                action=action,
+                discussion=discussion,
+                repo_payload=repo_payload,
+                source='webhook',
+                webhook_event=event,
+            )
+            event.status = 'processed'
+
+        elif etype == 'discussion_comment':
+            comment = payload.get('comment') or {}
+            discussion = payload.get('discussion') or {}
+            process_discussion_comment_event(
+                action=action,
+                comment=comment,
+                discussion=discussion,
+                repo_payload=repo_payload,
+                source='webhook',
+                webhook_event=event,
+            )
             event.status = 'processed'
 
         else:

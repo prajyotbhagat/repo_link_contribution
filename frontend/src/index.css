@@ -6060,3 +6060,303 @@ button, input, textarea, select {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Automated Contribution Sync, Live Pulse & Learn with Guide
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.rr-pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.rr-pulse-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  text-decoration: none;
+  color: inherit;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.rr-pulse-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-glow);
+  box-shadow: var(--hover-glow);
+}
+
+.rr-pulse-card small {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.rr-pulse-card strong {
+  font-size: 1.45rem;
+  line-height: 1.15;
+}
+
+.rr-sync-label {
+  text-transform: capitalize;
+}
+.rr-sync-label.st-ok { color: var(--good); }
+.rr-sync-label.st-syncing,
+.rr-sync-label.st-queued { color: var(--cyan); }
+.rr-sync-label.st-rate_limited { color: var(--warn); }
+.rr-sync-label.st-error,
+.rr-sync-label.st-no_token { color: var(--bad); }
+
+.rr-sync-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.rr-learn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.rr-learn-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.rr-learn-overview-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.rr-learn-pct-title {
+  font-size: 1.75rem;
+  margin: 0.15rem 0;
+}
+
+.rr-learn-stats-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(96px, 1fr));
+  gap: 0.75rem;
+}
+
+.rr-learn-track {
+  height: 10px;
+}
+
+.rr-learn-connect-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--accent-soft);
+  flex-wrap: wrap;
+}
+
+.rr-learn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.rr-milestone-card {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  transition: border-color 0.2s ease, opacity 0.2s ease;
+}
+
+.rr-milestone-card.is-completed {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.rr-milestone-card.is-pending {
+  border-color: rgba(34, 211, 238, 0.35);
+}
+
+.rr-milestone-card.is-locked {
+  opacity: 0.7;
+}
+
+.rr-milestone-index {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.rr-milestone-card.is-completed .rr-milestone-index {
+  background: var(--good-soft);
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.rr-milestone-card.is-pending .rr-milestone-index {
+  background: var(--cyan-soft);
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.rr-milestone-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.rr-milestone-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.rr-milestone-title-wrap h3 {
+  font-size: 1.02rem;
+  margin-bottom: 0.3rem;
+}
+
+.rr-milestone-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.rr-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.rr-mode-pill.is-auto {
+  background: var(--cyan-soft);
+  border-color: rgba(34, 211, 238, 0.35);
+  color: var(--cyan);
+}
+
+.rr-mode-pill.is-manual {
+  background: var(--accent-soft);
+  border-color: rgba(139, 92, 246, 0.35);
+  color: var(--accent-hover);
+}
+
+.rr-milestone-desc {
+  color: var(--text-2);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.rr-milestone-tip {
+  color: var(--muted);
+  font-size: 0.82rem;
+  border-left: 2px solid var(--accent);
+  padding-left: 0.65rem;
+}
+
+.rr-milestone-evidence {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  background: var(--good-soft);
+  flex-wrap: wrap;
+}
+
+.rr-milestone-evidence > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.rr-evidence-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--good);
+  font-weight: 700;
+}
+
+.rr-milestone-waiting {
+  font-size: 0.8rem;
+  color: var(--cyan);
+  background: var(--cyan-soft);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.7rem;
+}
+
+.rr-guide-auto-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--cyan);
+  background: var(--cyan-soft);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+  border-radius: var(--radius-sm);
+  padding: 0.35rem 0.65rem;
+}
+
+.rr-guide-auto-status.is-verified {
+  color: var(--good);
+  background: var(--good-soft);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.rr-guide-auto-status a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+@media (max-width: 900px) {
+  .rr-pulse-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rr-learn-stats-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+}
+
+@media (max-width: 560px) {
+  .rr-pulse-grid {
+    grid-template-columns: 1fr;
+  }
+  .rr-milestone-card {
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+}

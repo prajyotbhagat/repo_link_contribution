@@ -29,6 +29,7 @@ const Workspace = lazy(() => import('./pages/Workspace'));
 const Maintainer = lazy(() => import('./pages/Maintainer'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));
+const LearnGuide = lazy(() => import('./pages/LearnGuide'));
 const ReputationDashboard = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.ReputationDashboard })));
 const Leaderboard = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.Leaderboard })));
 const PublicDeveloperProfile = lazy(() => import('./pages/Reputation').then((m) => ({ default: m.PublicDeveloperProfile })));
@@ -89,6 +90,7 @@ export default function App() {
                 <Route path="/onboarding" element={<Onboarding />} />
                 <Route path="/profile" element={<Onboarding />} />
                 <Route path="/workspace" element={<Workspace />} />
+                <Route path="/learn" element={<LearnGuide />} />
                 <Route path="/maintainer" element={<Maintainer />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/reputation" element={<ReputationDashboard />} />

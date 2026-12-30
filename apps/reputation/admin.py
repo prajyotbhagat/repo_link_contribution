@@ -2,8 +2,9 @@ from django.contrib import admin
 
 from .models import (
     AuditLog, Contribution, ContributionScore, DeveloperBadge, DeveloperReputation,
-    GitHubIdentity, GitHubInstallation, LeaderboardSnapshot, ReputationNotification,
-    WebhookEvent,
+    GitHubIdentity, GitHubInstallation, GitHubSyncState, GuideStepProgress,
+    LeaderboardSnapshot, LearningMilestone, OutboxEvent, ReputationNotification,
+    UserLearningProgress, WebhookEvent,
 )
 from .services.scoring import award_contribution_score, reverse_contribution_score
 
@@ -82,5 +83,9 @@ class ContributionScoreAdmin(admin.ModelAdmin):
         return False
 
 
-for model in (GitHubInstallation, DeveloperReputation, DeveloperBadge, LeaderboardSnapshot, ReputationNotification, AuditLog):
+for model in (
+    GitHubInstallation, GitHubSyncState, DeveloperReputation, DeveloperBadge,
+    LeaderboardSnapshot, ReputationNotification, AuditLog, LearningMilestone,
+    UserLearningProgress, GuideStepProgress, OutboxEvent,
+):
     admin.site.register(model)

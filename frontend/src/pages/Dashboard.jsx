@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { fetchMatches, saveIssue, sendIssueFeedback } from '../api';
+import { fetchMatches, saveIssue, sendIssueFeedback, syncGitHub } from '../api';
 import { useAuth } from '../contexts/auth';
 import { useApp } from '../contexts/app';
 import AppShell from '../components/ui/AppShell';
@@ -13,8 +13,10 @@ import {
   IconArrowRight,
   IconClock,
   IconCode,
+  IconExternal,
   IconFlame,
   IconGitHub,
+  IconRefresh,
   IconSearch,
   IconSparkles,
   IconTag,
@@ -38,7 +40,24 @@ export default function Dashboard() {
     clearSearchHistory,
     setAuthModalOpen,
     addToast,
+    syncSnapshot,
+    refreshSyncSnapshot,
   } = useApp();
+
+  const [quickSyncBusy, setQuickSyncBusy] = useState(false);
+
+  const handleQuickSync = async () => {
+    setQuickSyncBusy(true);
+    try {
+      await syncGitHub(false);
+      addToast('GitHub sync queued. Updating your dashboard…', 'success');
+      setTimeout(() => refreshSyncSnapshot?.({ announce: true }), 1500);
+    } catch (err) {
+      addToast(err.message || 'Could not queue GitHub sync.', 'error');
+    } finally {
+      setQuickSyncBusy(false);
+    }
+  };
 
   const [query, setQuery] = useState('');
   const [suggestOpen, setSuggestOpen] = useState(false);
@@ -368,6 +387,109 @@ export default function Dashboard() {
           </div>
         </div>
       </section>
+
+      {/* Live Contributor Pulse (synchronized automatically from GitHub events) */}
+      {user && syncSnapshot && (
+        <section className="rr-section">
+          <div className="rr-section-head">
+            <div>
+              <div className="rr-section-kicker"><IconActivity size={14} /> LIVE GITHUB PULSE</div>
+              <h2>Your Open-Source Ecosystem</h2>
+            </div>
+            <div className="rr-cta-actions">
+              {syncSnapshot.connected && (
+                <Button variant="outline" size="sm" onClick={handleQuickSync} disabled={quickSyncBusy}>
+                  <IconRefresh size={14} /> {quickSyncBusy ? 'Syncing…' : 'Sync GitHub'}
+                </Button>
+              )}
+              <Link to="/reputation" className="rr-link-more">
+                Full reputation <IconArrowRight size={14} />
+              </Link>
+            </div>
+          </div>
+
+          <div className="rr-pulse-grid">
+            <Link to="/reputation" className="rr-panel rr-pulse-card">
+              <small>Reputation XP</small>
+              <strong className="rr-mono">{syncSnapshot.reputation?.total_xp ?? 0}</strong>
+              <span className="rr-muted-copy">
+                {syncSnapshot.connected
+                  ? `Lv.${syncSnapshot.reputation?.level ?? 1} ${syncSnapshot.reputation?.level_title || 'Explorer'}${syncSnapshot.ranks?.global_rank ? ` · Rank #${syncSnapshot.ranks.global_rank}` : ''}`
+                  : 'Connect GitHub to earn XP'}
+              </span>
+            </Link>
+
+            <Link to="/learn" className="rr-panel rr-pulse-card">
+              <small>Learn with Guide</small>
+              <strong className="rr-mono">{syncSnapshot.learning_summary?.progress_pct ?? 0}%</strong>
+              <div className="rr-level-track">
+                <div
+                  className="rr-level-fill"
+                  style={{ width: `${syncSnapshot.learning_summary?.progress_pct ?? 0}%` }}
+                />
+              </div>
+              <span className="rr-muted-copy">
+                {syncSnapshot.learning_summary?.completed_count ?? 0}/{syncSnapshot.learning_summary?.total_milestones ?? 0} milestones
+                {syncSnapshot.learning_summary?.auto_completed_count > 0
+                  ? ` (${syncSnapshot.learning_summary.auto_completed_count} auto-verified)`
+                  : ''}
+              </span>
+            </Link>
+
+            <Link to="/reputation" className="rr-panel rr-pulse-card">
+              <small>Achievements</small>
+              <strong className="rr-mono">{syncSnapshot.badges_count ?? 0}</strong>
+              <span className="rr-muted-copy">
+                {syncSnapshot.reputation?.verified_contributions_count ?? 0} verified contribution(s)
+              </span>
+            </Link>
+
+            <div className="rr-panel rr-pulse-card">
+              <small>GitHub Sync</small>
+              <strong className={`rr-sync-label st-${syncSnapshot.sync_state?.status || 'disconnected'}`}>
+                {(syncSnapshot.sync_state?.status || 'disconnected').replace('_', ' ')}
+              </strong>
+              <span className="rr-muted-copy">
+                {syncSnapshot.connected
+                  ? syncSnapshot.sync_state?.last_synced_at
+                    ? `Last: ${new Date(syncSnapshot.sync_state.last_synced_at).toLocaleString()}`
+                    : `@${syncSnapshot.username} ready to sync`
+                  : <Link to="/reputation" className="rr-inline-link">Connect GitHub →</Link>}
+              </span>
+            </div>
+          </div>
+
+          {syncSnapshot.recent_contributions?.length > 0 && (
+            <div className="rr-panel" style={{ marginTop: '0.85rem' }}>
+              <div className="rr-panel-head">
+                <h3>Latest Registered Activity</h3>
+                <Link to="/reputation" className="rr-link-more">View history →</Link>
+              </div>
+              <div className="rr-activity-list">
+                {syncSnapshot.recent_contributions.slice(0, 4).map((c) => (
+                  <a
+                    key={c.id}
+                    href={c.github_url || `https://github.com/${c.repository_full_name}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rr-activity-row"
+                  >
+                    <div>
+                      <strong>{c.title}</strong>
+                      <span className="rr-muted-copy">
+                        {c.repository_full_name} · {c.contribution_type.replaceAll('_', ' ')} · {c.verification_status.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <span className="rr-mono rr-xp-delta">
+                      {c.points_earned > 0 ? `+${c.points_earned} XP` : ''} <IconExternal size={12} />
+                    </span>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Section A: Trending Repositories */}
       <section className="rr-section">

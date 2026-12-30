@@ -12,6 +12,7 @@ let apiMod;
 let repMod;
 let dashMod;
 let discoverMod;
+let learnMod;
 let primitivesMod;
 let AuthContext;
 let AppContext;
@@ -56,6 +57,7 @@ describe('RepoRadar Reputation Frontend', () => {
     repMod = await viteServer.ssrLoadModule('/src/pages/Reputation.jsx');
     dashMod = await viteServer.ssrLoadModule('/src/pages/Dashboard.jsx');
     discoverMod = await viteServer.ssrLoadModule('/src/pages/Discover.jsx');
+    learnMod = await viteServer.ssrLoadModule('/src/pages/LearnGuide.jsx');
     primitivesMod = await viteServer.ssrLoadModule('/src/components/ui/Primitives.jsx');
     AuthContext = (await viteServer.ssrLoadModule('/src/contexts/context.js')).AuthContext;
     AppContext = (await viteServer.ssrLoadModule('/src/contexts/app.js')).AppContext;
@@ -271,5 +273,47 @@ describe('RepoRadar Reputation Frontend', () => {
     );
     assert.match(chartHtml, /role="tooltip"/);
     assert.match(chartHtml, /rr-bar-chart/);
+  });
+
+  it('calls new automation API endpoints and renders LearnGuide cleanly', async () => {
+    const calls = [];
+    globalThis.localStorage.setItem('access_token', 'jwt-token');
+    globalThis.fetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    await apiMod.fetchSyncSnapshot();
+    await apiMod.fetchGitHubSyncStatus();
+    await apiMod.retryGitHubSync();
+    await apiMod.fetchLearningMilestones();
+    await apiMod.completeLearningMilestone('explore-open-source-basics');
+    await apiMod.fetchGuideProgress(42);
+    await apiMod.updateGuideStepProgress(42, 0, true);
+    await apiMod.fetchScoreBreakdown();
+
+    assert.match(calls[0].url, /\/api\/sync\/snapshot\/$/);
+    assert.match(calls[1].url, /\/api\/github\/sync\/status\/$/);
+    assert.match(calls[2].url, /\/api\/github\/sync\/retry\/$/);
+    assert.equal(calls[2].opts.method, 'POST');
+    assert.match(calls[3].url, /\/api\/learning\/milestones\/$/);
+    assert.match(calls[4].url, /\/api\/learning\/milestones\/explore-open-source-basics\/complete\/$/);
+    assert.match(calls[5].url, /\/api\/learning\/guides\/42\/progress\/$/);
+    assert.match(calls[6].url, /\/api\/learning\/guides\/42\/progress\/$/);
+    assert.equal(calls[6].opts.method, 'POST');
+    assert.match(calls[7].url, /\/api\/reputation\/score-breakdown\/$/);
+
+    const learnHtml = renderToStaticMarkup(
+      wrapProviders(
+        React.createElement(
+          MemoryRouter,
+          { initialEntries: ['/learn'] },
+          React.createElement(learnMod.default)
+        ),
+        { user: null }
+      )
+    );
+    assert.match(learnHtml, /Learn with Guide/);
+    assert.match(learnHtml, /Sign in to track your Learn with Guide journey/);
   });
 });

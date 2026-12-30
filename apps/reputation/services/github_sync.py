@@ -1,3 +1,4 @@
+from datetime import timedelta
 import logging
 import time
 import requests
@@ -6,10 +7,17 @@ from apps.repositories.models import Repository
 from apps.reputation.models import GitHubIdentity
 from apps.reputation.services.cache import safe_cache_get, safe_cache_set
 from apps.reputation.services.crypto import decrypt_token
+from apps.reputation.services.events import bump_identity_version, emit_outbox_event, get_or_create_sync_state, process_pending_outbox_events
+from apps.reputation.services.learning import evaluate_learning_progress
+from apps.reputation.services.notifications import notify_user_once
 from apps.reputation.services.verification import (
+    process_discussion_comment_event,
+    process_discussion_event,
     process_issue_event,
     process_pull_request_event,
     process_pull_request_review_event,
+    process_push_event,
+    process_repository_event,
 )
 
 logger = logging.getLogger(__name__)
@@ -17,6 +25,8 @@ logger = logging.getLogger(__name__)
 GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql'
 GITHUB_REST_SEARCH_ISSUES = 'https://api.github.com/search/issues'
 GITHUB_REST_REPO_URL = 'https://api.github.com/repos'
+GITHUB_REST_USER_REPOS_URL = 'https://api.github.com/users/{username}/repos'
+GITHUB_REST_USER_EVENTS_URL = 'https://api.github.com/users/{username}/events/public'
 
 
 GRAPHQL_CONTRIB_QUERY = """
@@ -221,20 +231,191 @@ def _get_cached_repo_meta(full_name: str, token: str) -> dict:
     return fallback
 
 
+def _record_rate_limit_headers(sync_state, resp: requests.Response) -> None:
+    rem = resp.headers.get('X-RateLimit-Remaining')
+    reset = resp.headers.get('X-RateLimit-Reset')
+    if rem is not None and str(rem).isdigit():
+        sync_state.rate_limit_remaining = int(rem)
+    if reset is not None and str(reset).isdigit():
+        from datetime import datetime, timezone as dt_tz
+        sync_state.rate_limit_reset_at = datetime.fromtimestamp(int(reset), tz=dt_tz.utc)
+
+
+def _sync_public_repos_and_events(identity: GitHubIdentity, token: str, sync_state, *, backfill: bool = False) -> dict:
+    """Incrementally reconcile public owned repositories, push commits, and discussions via GitHub REST."""
+    synced_repos = 0
+    synced_commits = 0
+    synced_discussions = 0
+    rate_limited = False
+
+    # 1. Public owned repositories (non-fork) -> proves repository creation
+    try:
+        max_repo_pages = 2 if backfill else 1
+        for page in range(1, max_repo_pages + 1):
+            resp = requests.get(
+                GITHUB_REST_USER_REPOS_URL.format(username=identity.username),
+                headers=_github_headers(token),
+                params={'type': 'owner', 'sort': 'created', 'direction': 'desc', 'per_page': 20, 'page': page},
+                timeout=15,
+            )
+            _record_rate_limit_headers(sync_state, resp)
+            if resp.status_code != 200:
+                if _handle_rate_limit(resp):
+                    rate_limited = True
+                break
+            repos = resp.json()
+            if not isinstance(repos, list) or not repos:
+                break
+            for repo_item in repos:
+                if not isinstance(repo_item, dict) or repo_item.get('private') or repo_item.get('fork'):
+                    continue
+                res = process_repository_event(
+                    action='created',
+                    repo_payload=repo_item,
+                    sender={
+                        'id': identity.github_user_id,
+                        'login': identity.username,
+                        'type': identity.account_type,
+                    },
+                    source='oauth_sync',
+                )
+                if res:
+                    synced_repos += 1
+            if len(repos) < 20:
+                break
+    except Exception:
+        logger.debug('Skipped public repo sync for %s', identity.username, exc_info=True)
+
+    # 2. Recent public activity events (captures PushEvent commits & DiscussionEvent fallback)
+    if not rate_limited:
+        try:
+            max_ev_pages = 2 if backfill else 1
+            for page in range(1, max_ev_pages + 1):
+                resp = requests.get(
+                    GITHUB_REST_USER_EVENTS_URL.format(username=identity.username),
+                    headers=_github_headers(token),
+                    params={'per_page': 30, 'page': page},
+                    timeout=15,
+                )
+                _record_rate_limit_headers(sync_state, resp)
+                if resp.status_code != 200:
+                    if _handle_rate_limit(resp):
+                        rate_limited = True
+                    break
+                events = resp.json()
+                if not isinstance(events, list) or not events:
+                    break
+                for ev in events:
+                    if not isinstance(ev, dict):
+                        continue
+                    etype = ev.get('type')
+                    ev_repo = ev.get('repo') or {}
+                    ev_payload = ev.get('payload') or {}
+                    repo_full_name = ev_repo.get('name', '')
+                    if not repo_full_name:
+                        continue
+                    if etype == 'PushEvent':
+                        raw_commits = ev_payload.get('commits') or []
+                        commits = []
+                        for c in raw_commits[:10]:
+                            sha = c.get('sha') or c.get('id')
+                            if not sha:
+                                continue
+                            commits.append({
+                                'id': sha,
+                                'message': c.get('message', ''),
+                                'url': f"https://github.com/{repo_full_name}/commit/{sha}",
+                                'timestamp': ev.get('created_at'),
+                            })
+                        if commits:
+                            recs = process_push_event(
+                                payload={
+                                    'ref': ev_payload.get('ref', ''),
+                                    'repository': {'id': ev_repo.get('id') or repo_full_name, 'full_name': repo_full_name},
+                                    'sender': {
+                                        'id': identity.github_user_id,
+                                        'login': identity.username,
+                                        'type': identity.account_type,
+                                    },
+                                    'commits': commits,
+                                },
+                                source='oauth_sync',
+                            )
+                            synced_commits += len(recs)
+                    elif etype == 'DiscussionEvent':
+                        disc = ev_payload.get('discussion') or {}
+                        if disc:
+                            disc_user = disc.get('user') or {
+                                'id': identity.github_user_id,
+                                'login': identity.username,
+                                'type': identity.account_type,
+                            }
+                            disc['user'] = disc_user
+                            res = process_discussion_event(
+                                action=ev_payload.get('action', 'created'),
+                                discussion=disc,
+                                repo_payload={'id': ev_repo.get('id') or repo_full_name, 'full_name': repo_full_name},
+                                source='oauth_sync',
+                            )
+                            if res:
+                                synced_discussions += 1
+                    elif etype == 'DiscussionCommentEvent':
+                        comment = ev_payload.get('comment') or {}
+                        disc = ev_payload.get('discussion') or {}
+                        if comment:
+                            comment['user'] = comment.get('user') or {
+                                'id': identity.github_user_id,
+                                'login': identity.username,
+                                'type': identity.account_type,
+                            }
+                            res = process_discussion_comment_event(
+                                action=ev_payload.get('action', 'created'),
+                                comment=comment,
+                                discussion=disc,
+                                repo_payload={'id': ev_repo.get('id') or repo_full_name, 'full_name': repo_full_name},
+                                source='oauth_sync',
+                            )
+                            if res:
+                                synced_discussions += 1
+                if len(events) < 30:
+                    break
+        except Exception:
+            logger.debug('Skipped public events sync for %s', identity.username, exc_info=True)
+
+    return {
+        'synced_repos': synced_repos,
+        'synced_commits': synced_commits,
+        'synced_discussions': synced_discussions,
+        'rate_limited': rate_limited,
+    }
+
+
 def sync_identity_contributions(identity: GitHubIdentity, *, backfill: bool = False) -> dict:
     """Synchronize public contributions outside installed repositories using GraphQL + REST."""
+    sync_state = get_or_create_sync_state(identity)
     token = decrypt_token(identity.oauth_access_token_encrypted)
     if not token:
         identity.sync_status = 'no_token'
         identity.save(update_fields=['sync_status'])
+        sync_state.status = 'no_token'
+        sync_state.last_error = 'GitHub OAuth token missing or expired. Reconnect GitHub.'
+        sync_state.save(update_fields=['status', 'last_error', 'updated_at'])
         return {'status': 'skipped', 'reason': 'no_oauth_token'}
 
     identity.sync_status = 'syncing'
     identity.save(update_fields=['sync_status'])
+    sync_state.status = 'syncing'
+    sync_state.last_started_at = timezone.now()
+    sync_state.last_error = ''
+    sync_state.save(update_fields=['status', 'last_started_at', 'last_error', 'updated_at'])
 
     synced_prs = 0
     synced_reviews = 0
     synced_issues = 0
+    synced_repos = 0
+    synced_commits = 0
+    synced_discussions = 0
+    rate_limited = False
     graphql_summary = {}
 
     try:
@@ -456,18 +637,77 @@ def sync_identity_contributions(identity: GitHubIdentity, *, backfill: bool = Fa
                     )
                     synced_issues += 1
 
-        identity.last_synced_at = timezone.now()
-        identity.sync_status = 'ok'
+        # 3. Public owned repositories, push commits & discussions reconciliation (REST)
+        extra = _sync_public_repos_and_events(identity, token, sync_state, backfill=backfill)
+        synced_repos = extra['synced_repos']
+        synced_commits = extra['synced_commits']
+        synced_discussions = extra['synced_discussions']
+        rate_limited = extra['rate_limited']
+
+        now = timezone.now()
+        identity.last_synced_at = now
+        identity.sync_status = 'rate_limited' if rate_limited else 'ok'
         identity.save(update_fields=['last_synced_at', 'sync_etag', 'sync_status'])
-        return {
-            'status': 'ok',
+
+        newly_milestones = []
+        if identity.user_id:
+            newly_milestones = evaluate_learning_progress(identity.user, identity=identity, emit_notifications=True)
+
+        summary = {
+            'status': 'rate_limited' if rate_limited else 'ok',
             'synced_prs': synced_prs,
             'synced_reviews': synced_reviews,
             'synced_issues': synced_issues,
+            'synced_repos': synced_repos,
+            'synced_commits': synced_commits,
+            'synced_discussions': synced_discussions,
+            'milestones_unlocked': len(newly_milestones),
             'graphql': graphql_summary,
         }
+
+        sync_state.status = 'rate_limited' if rate_limited else 'ok'
+        sync_state.last_synced_at = now
+        sync_state.last_success_at = now
+        sync_state.incremental_cursor = now.isoformat()
+        sync_state.etag = identity.sync_etag
+        sync_state.consecutive_failures = 0
+        sync_state.next_retry_at = (now + timedelta(minutes=15)) if rate_limited else None
+        sync_state.last_error = 'GitHub API rate limit reached; partial sync saved.' if rate_limited else ''
+        sync_state.last_summary = summary
+        if backfill:
+            sync_state.initial_backfill_completed = True
+        sync_state.bump_version(save=False)
+        sync_state.save()
+
+        emit_outbox_event(
+            event_type='sync_completed',
+            dedup_key=f"sync_completed:{identity.id}:{sync_state.state_version}",
+            identity=identity,
+            user=identity.user,
+            payload=summary,
+        )
+        process_pending_outbox_events(limit=25)
+        return summary
     except Exception as exc:
         logger.exception('GitHub sync failed for %s', identity.username)
+        now = timezone.now()
         identity.sync_status = 'error'
         identity.save(update_fields=['sync_status'])
+        sync_state.status = 'error'
+        sync_state.consecutive_failures += 1
+        backoff_mins = min(5 * (2 ** min(sync_state.consecutive_failures, 5)), 180)
+        sync_state.next_retry_at = now + timedelta(minutes=backoff_mins)
+        sync_state.last_error = str(exc)[:1000]
+        sync_state.bump_version(save=False)
+        sync_state.save()
+        if identity.user_id and sync_state.consecutive_failures == 1:
+            notify_user_once(
+                identity=identity,
+                user=identity.user,
+                kind='sync_failed',
+                idempotency_key=f"sync_failed:{identity.id}:{now.strftime('%Y-%m-%d-%H')}",
+                title='GitHub sync encountered an issue',
+                message='RepoRadar will automatically retry syncing your contributions. You can also retry manually.',
+                metadata={'error': str(exc)[:200]},
+            )
         return {'status': 'error', 'detail': str(exc)}

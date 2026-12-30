@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchRepos, starRepo, unstarRepo } from '../api';
+import { fetchRepos, fetchSyncSnapshot, starRepo, unstarRepo } from '../api';
 import { useAuth } from './auth';
 import { AppContext } from './app';
 import { computeLanguageStats, computeTopicStats } from '../utils/repos';
@@ -57,8 +57,13 @@ export function AppProvider({ children }) {
     readStorage(STORAGE_KEYS.collections, { 'Build With': [], 'Watchlist': [] })
   );
   const [toasts, setToasts] = useState([]);
+  const [syncSnapshot, setSyncSnapshot] = useState(null);
+  const [syncVersion, setSyncVersion] = useState(0);
 
   const prevUserIdRef = useRef(undefined);
+  const lastStateVersionRef = useRef(null);
+  const seenNotifIdsRef = useRef(new Set());
+  const snapshotInitializedRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -134,7 +139,94 @@ export function AppProvider({ children }) {
     if (prevUserIdRef.current === nextId) return;
     prevUserIdRef.current = nextId;
     refreshCatalog({ silent: true });
+    if (!nextId) {
+      lastStateVersionRef.current = null;
+      seenNotifIdsRef.current = new Set();
+      snapshotInitializedRef.current = false;
+      Promise.resolve().then(() => {
+        setSyncSnapshot(null);
+        setSyncVersion(0);
+      });
+    }
   }, [user, refreshCatalog]);
+
+  const refreshSyncSnapshot = useCallback(async ({ announce = true } = {}) => {
+    if (!user) return null;
+    try {
+      const snap = await fetchSyncSnapshot();
+      setSyncSnapshot(snap);
+      const nextVer = Number(snap?.state_version ?? 0);
+      const notifs = snap?.notifications?.results || [];
+
+      if (!snapshotInitializedRef.current) {
+        snapshotInitializedRef.current = true;
+        lastStateVersionRef.current = nextVer;
+        notifs.forEach((n) => seenNotifIdsRef.current.add(n.id));
+        return snap;
+      }
+
+      const versionAdvanced = lastStateVersionRef.current !== null && nextVer > lastStateVersionRef.current;
+      if (versionAdvanced) {
+        lastStateVersionRef.current = nextVer;
+        setSyncVersion((v) => v + 1);
+      }
+
+      if (announce) {
+        const freshUnread = notifs.filter((n) => !n.is_read && !seenNotifIdsRef.current.has(n.id));
+        if (freshUnread.length > 0) {
+          freshUnread.slice(0, 3).forEach((n) => {
+            seenNotifIdsRef.current.add(n.id);
+            const toastType = n.kind === 'sync_failed' || n.kind === 'score_reversed' ? 'error' : 'success';
+            addToast(n.title, toastType);
+          });
+          if (freshUnread.some((n) => ['milestone_completed', 'badge_earned', 'points_awarded', 'commit_registered', 'contribution_verified'].includes(n.kind))) {
+            emitRadarEvent(RADAR_EVENTS.CONTRIBUTION_COMPLETE, {
+              targetId: `live:${freshUnread[0].id}`,
+            });
+          }
+          if (!versionAdvanced) setSyncVersion((v) => v + 1);
+        }
+      }
+      notifs.forEach((n) => seenNotifIdsRef.current.add(n.id));
+      return snap;
+    } catch {
+      return null;
+    }
+  }, [user, addToast]);
+
+  // Live visibility-aware polling for authenticated users
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    const initialKick = setTimeout(() => {
+      if (active) refreshSyncSnapshot({ announce: false });
+    }, 0);
+
+    const intervalMs = 20000;
+    const timer = setInterval(() => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      refreshSyncSnapshot({ announce: true });
+    }, intervalMs);
+
+    const onVisible = () => {
+      if (active && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        refreshSyncSnapshot({ announce: true });
+      }
+    };
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+
+    return () => {
+      active = false;
+      clearTimeout(initialKick);
+      clearInterval(timer);
+      if (typeof document !== 'undefined' && document.removeEventListener) {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
+    };
+  }, [user, refreshSyncSnapshot]);
 
   // Global Cmd/Ctrl + K command palette shortcut
   useEffect(() => {
@@ -321,6 +413,9 @@ export function AppProvider({ children }) {
     toasts,
     addToast,
     dismissToast,
+    syncSnapshot,
+    syncVersion,
+    refreshSyncSnapshot,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -47,6 +47,7 @@ const PRIMARY_NAV = [
 ];
 
 const WORKFLOW_NAV = [
+  { to: '/learn', label: 'Learn with Guide', icon: IconSparkles },
   { to: '/tracker', label: 'Issue Tracker', icon: IconList },
   { to: '/reputation', label: 'Reputation', icon: IconUser },
   { to: '/leaderboard', label: 'Leaderboard', icon: IconActivity },
@@ -67,36 +68,45 @@ export default function AppShell({ children, title, subtitle, actions }) {
     setAuthModalOpen,
     starredRepos,
     addToast,
+    syncSnapshot,
+    syncVersion,
+    refreshSyncSnapshot,
   } = useApp();
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [ghStatus, setGhStatus] = useState({ connected: false, username: '' });
-  const [repNotifs, setRepNotifs] = useState([]);
-  const [repUnread, setRepUnread] = useState(0);
+  const [ghStatusLocal, setGhStatusLocal] = useState({ connected: false, username: '' });
+  const [repNotifsLocal, setRepNotifsLocal] = useState([]);
+  const [repUnreadLocal, setRepUnreadLocal] = useState(0);
   const notifRef = useRef(null);
   const accountRef = useRef(null);
 
+  const ghStatus = syncSnapshot
+    ? { connected: !!syncSnapshot.connected, username: syncSnapshot.username || '' }
+    : ghStatusLocal;
+  const repNotifs = syncSnapshot?.notifications?.results ?? repNotifsLocal;
+  const repUnread = syncSnapshot?.notifications?.unread_count ?? repUnreadLocal;
+
   useEffect(() => {
-    if (!user) return undefined;
+    if (!user || syncSnapshot) return undefined;
     let active = true;
     fetchGitHubProfile()
       .then((res) => {
-        if (active) setGhStatus({ connected: !!res.connected, username: res.developer?.username || '' });
+        if (active) setGhStatusLocal({ connected: !!res.connected, username: res.developer?.username || '' });
       })
       .catch(() => {});
     fetchReputationNotifications()
       .then((res) => {
         if (active) {
-          setRepNotifs(res.results || []);
-          setRepUnread(res.unread_count || 0);
+          setRepNotifsLocal(res.results || []);
+          setRepUnreadLocal(res.unread_count || 0);
         }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user, syncSnapshot, syncVersion]);
 
   useEffect(() => {
     const onPointerDown = (e) => {
@@ -352,8 +362,9 @@ export default function AppShell({ children, title, subtitle, actions }) {
                         onClick={() => {
                           markReputationNotificationsRead()
                             .then(() => {
-                              setRepNotifs((prev) => prev.map((x) => ({ ...x, is_read: true })));
-                              setRepUnread(0);
+                              setRepNotifsLocal((prev) => prev.map((x) => ({ ...x, is_read: true })));
+                              setRepUnreadLocal(0);
+                              refreshSyncSnapshot?.({ announce: false });
                             })
                             .catch(() => {});
                         }}
@@ -389,7 +400,7 @@ export default function AppShell({ children, title, subtitle, actions }) {
                           className="rr-popover-item"
                           onClick={() => {
                             setNotifOpen(false);
-                            navigate('/reputation');
+                            navigate(n.kind === 'milestone_completed' ? '/learn' : '/reputation');
                           }}
                         >
                           <span className="rr-mono rr-popover-repo">

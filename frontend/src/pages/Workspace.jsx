@@ -15,7 +15,7 @@ import { emitRadarEvent, RADAR_EVENTS } from '../utils/radarEvents';
 
 export default function Workspace() {
   const { user } = useAuth();
-  const { setAuthModalOpen, addToast } = useApp();
+  const { setAuthModalOpen, addToast, syncSnapshot } = useApp();
 
   const [interestsText, setInterestsText] = useState('');
   const [skills, setSkills] = useState('');
@@ -160,6 +160,32 @@ export default function Workspace() {
 
           <section className="rr-panel">
             <h2>My Contributions ({contributions.length})</h2>
+            {syncSnapshot?.recent_contributions?.length > 0 && (
+              <div style={{ marginBottom: '1rem' }}>
+                <small className="rr-muted-copy">Verified GitHub Activity (auto-synced)</small>
+                <div className="rr-tracker-list" style={{ marginTop: '0.4rem' }}>
+                  {syncSnapshot.recent_contributions.map((gh) => (
+                    <a
+                      key={gh.id}
+                      href={gh.github_url || `https://github.com/${gh.repository_full_name}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rr-tracker-item"
+                    >
+                      <div>
+                        <p className="rr-mono rr-muted-copy">
+                          {gh.repository_full_name} · {gh.contribution_type.replaceAll('_', ' ')} · {gh.verification_status}
+                        </p>
+                        <h3>{gh.title}</h3>
+                      </div>
+                      <span className="rr-mono rr-xp-delta">
+                        {gh.points_earned > 0 ? `+${gh.points_earned} XP` : gh.verification_status}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
             {contributions.length ? (
               <div className="rr-tracker-list">
                 {contributions.map((c) => (

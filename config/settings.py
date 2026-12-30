@@ -211,6 +211,14 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'reputation.refresh_all_reputations_and_snapshots',
         'schedule': crontab(hour=0, minute=15),
     },
+    'reputation-process-outbox': {
+        'task': 'reputation.process_outbox_events',
+        'schedule': crontab(minute='*'),
+    },
+    'reputation-retry-failed-syncs': {
+        'task': 'reputation.retry_due_failed_syncs',
+        'schedule': crontab(minute='*/10'),
+    },
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -313,7 +321,7 @@ GITHUB_OAUTH_SUCCESS_URL = os.getenv('GITHUB_OAUTH_SUCCESS_URL', '/#/reputation?
 GITHUB_WEBHOOK_SECRET = os.getenv('GITHUB_WEBHOOK_SECRET', '')
 GITHUB_APP_SLUG = os.getenv('GITHUB_APP_SLUG', 'reporadar')
 
-REPUTATION_SCORING_RULE_VERSION = os.getenv('REPUTATION_SCORING_RULE_VERSION', 'v1.0')
+REPUTATION_SCORING_RULE_VERSION = os.getenv('REPUTATION_SCORING_RULE_VERSION', 'v1.1')
 REPUTATION_SCORING_CONFIG = {
     'base_points': {
         'merged_pr': 30,
@@ -324,6 +332,10 @@ REPUTATION_SCORING_CONFIG = {
         'meaningful_bug_report': 5,
         'significant_feature_pr': 40,
         'verified_release_contribution': 15,
+        'repo_created': 10,
+        'commit': 2,
+        'discussion': 5,
+        'discussion_comment': 3,
     },
     'multiplier': {
         'base': 0.8,
@@ -334,8 +346,13 @@ REPUTATION_SCORING_CONFIG = {
         'max_comments_per_repo_per_day': 3,
         'max_issues_per_repo_per_day': 5,
         'max_commit_points_per_day': 10,
+        'max_commits_scored_per_day': 5,
+        'max_repos_created_per_day': 3,
+        'max_discussions_per_repo_per_day': 3,
         'min_substantive_review_chars': 40,
         'min_meaningful_bug_chars': 50,
+        'min_meaningful_commit_msg_chars': 8,
+        'min_discussion_chars': 40,
     },
 }
 REPUTATION_LEADERBOARD_CACHE_TTL = int(os.getenv('REPUTATION_LEADERBOARD_CACHE_TTL', '300'))

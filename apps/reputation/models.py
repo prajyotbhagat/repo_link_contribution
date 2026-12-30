@@ -142,6 +142,9 @@ class Contribution(models.Model):
         ('meaningful_bug_report', 'Meaningful Bug Report'),
         ('significant_feature_pr', 'Significant Feature Contribution'),
         ('verified_release_contribution', 'Verified Release Contribution'),
+        ('repo_created', 'Repository Created'),
+        ('discussion', 'Discussion Started'),
+        ('discussion_comment', 'Discussion Comment'),
         ('pr_opened', 'Opened Pull Request'),
         ('commit', 'Commit'),
     ]
@@ -173,6 +176,13 @@ class Contribution(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name='reputation_contributions',
+    )
+    webhook_event = models.ForeignKey(
+        WebhookEvent,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='contributions',
     )
     repository_full_name = models.CharField(max_length=255, db_index=True)
     repository_language = models.CharField(max_length=100, blank=True, db_index=True)
@@ -390,11 +400,15 @@ class ReputationNotification(models.Model):
 
     KINDS = [
         ('contribution_verified', 'Contribution Verified'),
+        ('commit_registered', 'Commit Registered'),
         ('points_awarded', 'Points Awarded'),
         ('level_up', 'Level Up'),
         ('badge_earned', 'Badge Earned'),
+        ('milestone_completed', 'Learning Milestone Completed'),
         ('rank_change', 'Rank Change'),
         ('score_reversed', 'Score Reversed'),
+        ('sync_completed', 'GitHub Sync Completed'),
+        ('sync_failed', 'GitHub Sync Failed'),
     ]
 
     user = models.ForeignKey(
@@ -410,6 +424,7 @@ class ReputationNotification(models.Model):
         related_name='notifications',
     )
     kind = models.CharField(max_length=32, choices=KINDS, db_index=True)
+    idempotency_key = models.CharField(max_length=255, unique=True, null=True, blank=True, db_index=True)
     title = models.CharField(max_length=255)
     message = models.TextField()
     metadata = models.JSONField(default=dict, blank=True)
@@ -447,3 +462,235 @@ class AuditLog(models.Model):
 
     def __str__(self):
         return f"{self.action} on {self.target_type}:{self.target_id}"
+
+
+class GitHubSyncState(models.Model):
+    """Incremental synchronization, rate-limit, retry, and live-version state per GitHub identity."""
+
+    STATUS_CHOICES = [
+        ('idle', 'Idle'),
+        ('queued', 'Queued'),
+        ('syncing', 'Syncing'),
+        ('ok', 'Synchronized'),
+        ('error', 'Failed'),
+        ('rate_limited', 'Rate Limited'),
+        ('no_token', 'Token Missing'),
+    ]
+
+    identity = models.OneToOneField(
+        GitHubIdentity,
+        on_delete=models.CASCADE,
+        related_name='sync_state',
+    )
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='idle', db_index=True)
+    initial_backfill_completed = models.BooleanField(default=False)
+    last_started_at = models.DateTimeField(null=True, blank=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_success_at = models.DateTimeField(null=True, blank=True)
+    next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    incremental_cursor = models.CharField(max_length=128, blank=True)
+    etag = models.CharField(max_length=255, blank=True)
+    consecutive_failures = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
+    last_summary = models.JSONField(default=dict, blank=True)
+    rate_limit_remaining = models.IntegerField(null=True, blank=True)
+    rate_limit_reset_at = models.DateTimeField(null=True, blank=True)
+    state_version = models.BigIntegerField(default=1)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['status', 'next_retry_at']),
+        ]
+
+    def bump_version(self, save: bool = True) -> int:
+        self.state_version = (self.state_version or 0) + 1
+        if save:
+            self.save(update_fields=['state_version', 'updated_at'])
+        return self.state_version
+
+    def __str__(self):
+        return f"SyncState({self.identity.username}: {self.status} v{self.state_version})"
+
+
+class LearningMilestone(models.Model):
+    """Ordered learning journey milestone evaluated automatically from verified GitHub activity when verifiable."""
+
+    CATEGORY_CHOICES = [
+        ('github_activity', 'GitHub Activity'),
+        ('education', 'Conceptual / Educational'),
+    ]
+
+    VERIFICATION_MODE_CHOICES = [
+        ('automatic', 'Automatic (GitHub Verified)'),
+        ('manual', 'Manual (Self-Report)'),
+    ]
+
+    slug = models.CharField(max_length=64, unique=True, db_index=True)
+    title = models.CharField(max_length=180)
+    description = models.TextField()
+    guide_tip = models.TextField(blank=True)
+    category = models.CharField(max_length=32, choices=CATEGORY_CHOICES, default='github_activity')
+    verification_mode = models.CharField(max_length=24, choices=VERIFICATION_MODE_CHOICES, default='automatic', db_index=True)
+    condition_type = models.CharField(max_length=64, db_index=True)
+    condition_config = models.JSONField(default=dict, blank=True)
+    order = models.PositiveIntegerField(default=0, db_index=True)
+    prerequisite = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='unlocks',
+    )
+    xp_reward = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return f"{self.order}. {self.title} ({self.verification_mode})"
+
+
+class UserLearningProgress(models.Model):
+    """Per-user completion record and GitHub evidence link for each LearningMilestone."""
+
+    STATUS_CHOICES = [
+        ('locked', 'Locked'),
+        ('pending', 'Pending'),
+        ('completed', 'Completed'),
+    ]
+
+    COMPLETED_VIA_CHOICES = [
+        ('', 'Not completed'),
+        ('auto_github', 'Verified GitHub Activity'),
+        ('manual', 'Manual Completion'),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='learning_progress',
+    )
+    milestone = models.ForeignKey(
+        LearningMilestone,
+        on_delete=models.CASCADE,
+        related_name='user_progress',
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='locked', db_index=True)
+    completed_via = models.CharField(max_length=24, choices=COMPLETED_VIA_CHOICES, blank=True, default='')
+    evidence_contribution = models.ForeignKey(
+        Contribution,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='milestone_completions',
+    )
+    evidence_url = models.URLField(blank=True)
+    evidence_title = models.CharField(max_length=300, blank=True)
+    evidence_repo = models.CharField(max_length=255, blank=True)
+    evidence_metadata = models.JSONField(default=dict, blank=True)
+    unlocked_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('user', 'milestone')
+        ordering = ['milestone__order', 'id']
+        indexes = [
+            models.Index(fields=['user', 'status']),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id}:{self.milestone.slug} ({self.status})"
+
+
+class GuideStepProgress(models.Model):
+    """Persistent hybrid progress for issue-specific Learn with Guide steps."""
+
+    VERIFICATION_MODE_CHOICES = [
+        ('automatic', 'Automatic (GitHub Verified)'),
+        ('manual', 'Manual (Self-Report)'),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='guide_step_progress',
+    )
+    issue = models.ForeignKey(
+        'repositories.Issue',
+        on_delete=models.CASCADE,
+        related_name='guide_step_progress',
+    )
+    step_index = models.PositiveIntegerField()
+    step_title = models.CharField(max_length=255, blank=True)
+    verification_mode = models.CharField(max_length=24, choices=VERIFICATION_MODE_CHOICES, default='manual')
+    is_completed = models.BooleanField(default=False, db_index=True)
+    completed_via = models.CharField(max_length=24, blank=True, default='')
+    evidence_contribution = models.ForeignKey(
+        Contribution,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='guide_step_completions',
+    )
+    evidence_url = models.URLField(blank=True)
+    evidence_summary = models.CharField(max_length=300, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('user', 'issue', 'step_index')
+        ordering = ['issue_id', 'step_index']
+        indexes = [
+            models.Index(fields=['user', 'issue']),
+        ]
+
+    def __str__(self):
+        return f"Guide({self.user_id}, issue={self.issue_id}, step={self.step_index}, done={self.is_completed})"
+
+
+class OutboxEvent(models.Model):
+    """Transactional outbox ensuring consistent downstream delivery of contribution events."""
+
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('published', 'Published'),
+        ('failed', 'Failed'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    event_type = models.CharField(max_length=64, db_index=True)
+    dedup_key = models.CharField(max_length=255, unique=True, null=True, blank=True, db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='outbox_events',
+    )
+    identity = models.ForeignKey(
+        GitHubIdentity,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='outbox_events',
+    )
+    payload = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default='pending', db_index=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['created_at']
+        indexes = [
+            models.Index(fields=['status', 'created_at']),
+        ]
+
+    def __str__(self):
+        return f"Outbox({self.event_type}, {self.status})"

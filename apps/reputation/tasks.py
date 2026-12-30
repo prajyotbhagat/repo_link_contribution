@@ -2,8 +2,10 @@ import logging
 
 from celery import shared_task
 from django.db import transaction
+from django.utils import timezone
 
-from .models import AuditLog, Contribution, GitHubIdentity, WebhookEvent
+from .models import AuditLog, Contribution, GitHubIdentity, GitHubSyncState, WebhookEvent
+from .services.events import process_pending_outbox_events
 from .services.github_sync import sync_identity_contributions
 from .services.ranking import capture_leaderboard_snapshots
 from .services.scoring import rebuild_developer_reputation
@@ -87,3 +89,35 @@ def refresh_all_reputations_and_snapshots():
     for identity in GitHubIdentity.objects.iterator():
         rebuild_developer_reputation(identity)
     return {'snapshots': capture_leaderboard_snapshots()}
+
+
+@shared_task(name='reputation.process_outbox_events')
+def process_outbox_events():
+    """Reliability safety net: drain pending OutboxEvents and stuck webhook deliveries."""
+    outbox_res = process_pending_outbox_events(limit=100)
+    requeued = 0
+    stuck = WebhookEvent.objects.filter(status='pending').order_by('received_at')[:20]
+    for ev in stuck:
+        try:
+            process_webhook_event(ev)
+            requeued += 1
+        except Exception:
+            logger.warning('Pending WebhookEvent %s retry failed during sweep', ev.delivery_id, exc_info=True)
+    return {**outbox_res, 'webhook_retried': requeued}
+
+
+@shared_task(name='reputation.retry_due_failed_syncs')
+def retry_due_failed_syncs():
+    """Automatically retry GitHub syncs that failed or hit rate limits once backoff elapses."""
+    now = timezone.now()
+    due_states = GitHubSyncState.objects.select_related('identity').filter(
+        status__in=('error', 'rate_limited'),
+        next_retry_at__isnull=False,
+        next_retry_at__lte=now,
+        consecutive_failures__lt=6,
+    ).exclude(identity__oauth_access_token_encrypted='')[:20]
+    queued = 0
+    for state in due_states:
+        sync_identity_task.delay(state.identity_id, backfill=not state.initial_backfill_completed)
+        queued += 1
+    return {'queued': queued}

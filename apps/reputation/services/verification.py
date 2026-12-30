@@ -5,8 +5,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import make_aware
 from apps.repositories.models import Issue as RepoIssue, Repository
-from apps.reputation.models import Contribution, GitHubIdentity, ReputationNotification
+from apps.reputation.models import Contribution, GitHubIdentity
+from apps.reputation.services.events import dispatch_contribution_effects
 from apps.reputation.services.identity import resolve_or_create_github_identity
+from apps.reputation.services.notifications import notify_user_once
 from apps.reputation.services.scoring import (
     award_contribution_score,
     calculate_contribution_complexity,
@@ -86,15 +88,18 @@ def _check_daily_burst(identity: GitHubIdentity, repo_full_name: str, contrib_ty
 
 
 def _create_verified_notification(contribution: Contribution):
-    ReputationNotification.objects.create(
-        user=contribution.identity.user,
+    notify_user_once(
         identity=contribution.identity,
+        user=contribution.identity.user,
         kind='contribution_verified',
+        idempotency_key=f"contrib_verified:{contribution.id}",
         title=f"Contribution verified: {contribution.get_contribution_type_display()}",
         message=f"{contribution.title} in {contribution.repository_full_name}",
         metadata={
             'contribution_id': str(contribution.id),
+            'contribution_type': contribution.contribution_type,
             'repository': contribution.repository_full_name,
+            'url': contribution.github_url,
         },
     )
 
@@ -299,6 +304,10 @@ def process_pull_request_event(
             if res_created or not res_existing or res_existing.verification_status != 'verified':
                 _create_verified_notification(res_contrib)
             award_contribution_score(res_contrib)
+            dispatch_contribution_effects(res_contrib)
+
+    if verification_status in ('verified', 'pending', 'under_review') and not identity.is_bot:
+        dispatch_contribution_effects(contribution)
 
     return contribution
 
@@ -416,6 +425,7 @@ def process_pull_request_review_event(
         if created or not existing or existing.verification_status != 'verified':
             _create_verified_notification(contribution)
         award_contribution_score(contribution)
+        dispatch_contribution_effects(contribution)
 
     return contribution
 
@@ -549,6 +559,9 @@ def process_issue_event(
             _create_verified_notification(contribution)
         award_contribution_score(contribution)
 
+    if status in ('verified', 'pending', 'under_review') and not identity.is_bot:
+        dispatch_contribution_effects(contribution)
+
     return contribution
 
 
@@ -677,6 +690,323 @@ def process_release_event(
         if created or not existing or existing.verification_status != 'verified':
             _create_verified_notification(contribution)
         award_contribution_score(contribution)
+        dispatch_contribution_effects(contribution)
+
+    return contribution
+
+
+@transaction.atomic
+def process_repository_event(
+    *,
+    action: str,
+    repo_payload: dict,
+    sender: dict | None = None,
+    source: str = 'webhook',
+    webhook_event=None,
+) -> Contribution | None:
+    """Process repository creation events (ignoring forks/private repos unless owned public)."""
+    if action not in ('created', 'publicized'):
+        return None
+    if repo_payload.get('fork'):
+        return None
+    owner = repo_payload.get('owner') or sender or {}
+    actor = sender or owner
+    if not actor.get('id') or not repo_payload.get('id'):
+        return None
+    if repo_payload.get('private'):
+        return None
+
+    identity = resolve_or_create_github_identity(
+        github_user_id=actor['id'],
+        username=actor.get('login', f"user-{actor['id']}"),
+        avatar_url=actor.get('avatar_url', ''),
+        profile_url=actor.get('html_url', ''),
+        account_type=actor.get('type', 'User'),
+    )
+    repo = _match_repository(repo_payload)
+    repo_full_name = repo.full_name if repo else repo_payload.get('full_name', '')
+    repo_id = repo.github_id if repo else repo_payload.get('id')
+    language = (repo.language if repo else repo_payload.get('language')) or ''
+    topics = (repo.topics if repo else repo_payload.get('topics')) or []
+    ext_key = f"repo_created:{repo_id}"
+
+    existing = Contribution.objects.filter(external_key=ext_key).first()
+    if existing and existing.verification_status == 'reversed':
+        return existing
+
+    anti_abuse = get_scoring_config().get('anti_abuse', {})
+    if identity.is_bot:
+        status = 'rejected'
+        suspicious = True
+        reason = 'Automated bot account.'
+    elif (not existing or existing.verification_status != 'verified') and _check_daily_burst(
+        identity,
+        repo_full_name,
+        ['repo_created'],
+        int(anti_abuse.get('max_repos_created_per_day', 3)),
+    ):
+        status = 'under_review'
+        suspicious = True
+        reason = 'Daily repository creation limit reached.'
+    else:
+        status = 'verified'
+        suspicious = False
+        reason = ''
+
+    description = (repo_payload.get('description') or '').strip()
+    contribution, created = Contribution.objects.update_or_create(
+        external_key=ext_key,
+        defaults={
+            'identity': identity,
+            'repository': repo,
+            'webhook_event': webhook_event,
+            'repository_full_name': repo_full_name,
+            'repository_language': language,
+            'repository_topics': topics,
+            'contribution_type': 'repo_created',
+            'verification_status': status,
+            'source': source,
+            'title': f"Created repository {repo_full_name}"[:500],
+            'description': description[:4000],
+            'github_url': repo_payload.get('html_url') or f"https://github.com/{repo_full_name}",
+            'suspicious_flag': suspicious,
+            'suspicious_reason': reason,
+            'complexity_score': 0.5,
+            'repository_significance': calculate_repository_significance(repo, repo_payload),
+            'metadata': {'default_branch': repo_payload.get('default_branch', 'main')},
+            'occurred_at': _parse_dt(repo_payload.get('created_at')),
+            'verified_at': timezone.now() if status == 'verified' else None,
+        },
+    )
+
+    if status == 'verified':
+        if created or not existing or existing.verification_status != 'verified':
+            _create_verified_notification(contribution)
+        award_contribution_score(contribution)
+        dispatch_contribution_effects(contribution)
+
+    return contribution
+
+
+@transaction.atomic
+def process_discussion_event(
+    *,
+    action: str,
+    discussion: dict,
+    repo_payload: dict,
+    source: str = 'webhook',
+    webhook_event=None,
+) -> Contribution | None:
+    """Process GitHub discussion creation/deletion events."""
+    if not discussion or not repo_payload:
+        return None
+    author = discussion.get('user') or {}
+    disc_id = discussion.get('id') or discussion.get('number')
+    if not author.get('id') or not disc_id:
+        return None
+
+    repo = _match_repository(repo_payload)
+    repo_full_name = repo.full_name if repo else repo_payload.get('full_name', '')
+    repo_id = repo.github_id if repo else repo_payload.get('id') or repo_full_name
+    ext_key = f"discussion:{repo_id}:{disc_id}"
+    existing = Contribution.objects.filter(external_key=ext_key).first()
+
+    if action == 'deleted':
+        if existing:
+            if existing.verification_status == 'verified':
+                reverse_contribution_score(existing, reason='Discussion deleted.')
+            elif existing.verification_status != 'reversed':
+                existing.verification_status = 'rejected'
+                existing.save(update_fields=['verification_status', 'updated_at'])
+        return existing
+
+    if action not in ('created', 'edited', 'answered'):
+        return existing
+
+    if existing and existing.verification_status == 'reversed':
+        return existing
+
+    identity = resolve_or_create_github_identity(
+        github_user_id=author['id'],
+        username=author.get('login', f"user-{author['id']}"),
+        avatar_url=author.get('avatar_url', ''),
+        profile_url=author.get('html_url', ''),
+        account_type=author.get('type', 'User'),
+    )
+    body = (discussion.get('body') or '').strip()
+    anti_abuse = get_scoring_config().get('anti_abuse', {})
+    min_chars = int(anti_abuse.get('min_discussion_chars', 40))
+
+    if identity.is_bot:
+        status = 'rejected'
+        suspicious = True
+        reason = 'Automated bot account.'
+    elif len(body) < min_chars:
+        status = 'pending'
+        suspicious = False
+        reason = 'Discussion body below substantive threshold.'
+    elif (not existing or existing.verification_status != 'verified') and _check_daily_burst(
+        identity,
+        repo_full_name,
+        ['discussion', 'discussion_comment'],
+        int(anti_abuse.get('max_discussions_per_repo_per_day', 3)),
+    ):
+        status = 'under_review'
+        suspicious = True
+        reason = 'Daily discussion rate limit reached.'
+    else:
+        status = 'verified'
+        suspicious = False
+        reason = ''
+
+    language = (repo.language if repo else repo_payload.get('language')) or ''
+    topics = (repo.topics if repo else repo_payload.get('topics')) or []
+    contribution, created = Contribution.objects.update_or_create(
+        external_key=ext_key,
+        defaults={
+            'identity': identity,
+            'repository': repo,
+            'webhook_event': webhook_event,
+            'repository_full_name': repo_full_name,
+            'repository_language': language,
+            'repository_topics': topics,
+            'contribution_type': 'discussion',
+            'verification_status': status,
+            'source': source,
+            'title': (discussion.get('title') or f"Discussion #{discussion.get('number') or disc_id}")[:500],
+            'description': body[:4000],
+            'github_url': discussion.get('html_url', ''),
+            'github_number': discussion.get('number'),
+            'suspicious_flag': suspicious,
+            'suspicious_reason': reason,
+            'complexity_score': calculate_contribution_complexity(
+                contribution_type='discussion',
+                body_length=len(body),
+            ),
+            'repository_significance': calculate_repository_significance(repo, repo_payload),
+            'metadata': {'category': (discussion.get('category') or {}).get('name', '')},
+            'occurred_at': _parse_dt(discussion.get('created_at')),
+            'verified_at': timezone.now() if status == 'verified' else None,
+        },
+    )
+
+    if status == 'verified':
+        if created or not existing or existing.verification_status != 'verified':
+            _create_verified_notification(contribution)
+        award_contribution_score(contribution)
+        dispatch_contribution_effects(contribution)
+
+    return contribution
+
+
+@transaction.atomic
+def process_discussion_comment_event(
+    *,
+    action: str,
+    comment: dict,
+    discussion: dict,
+    repo_payload: dict,
+    source: str = 'webhook',
+    webhook_event=None,
+) -> Contribution | None:
+    """Process GitHub discussion_comment events with anti-abuse validation."""
+    if not comment or not repo_payload:
+        return None
+    commenter = comment.get('user') or {}
+    comment_id = comment.get('id')
+    if not commenter.get('id') or not comment_id:
+        return None
+
+    repo = _match_repository(repo_payload)
+    repo_full_name = repo.full_name if repo else repo_payload.get('full_name', '')
+    repo_id = repo.github_id if repo else repo_payload.get('id') or repo_full_name
+    ext_key = f"discussion_comment:{repo_id}:{comment_id}"
+    existing = Contribution.objects.filter(external_key=ext_key).first()
+
+    if action == 'deleted':
+        if existing:
+            if existing.verification_status == 'verified':
+                reverse_contribution_score(existing, reason='Discussion comment deleted.')
+            elif existing.verification_status != 'reversed':
+                existing.verification_status = 'rejected'
+                existing.save(update_fields=['verification_status', 'updated_at'])
+        return existing
+
+    if action not in ('created', 'edited'):
+        return existing
+    if existing and existing.verification_status == 'reversed':
+        return existing
+
+    identity = resolve_or_create_github_identity(
+        github_user_id=commenter['id'],
+        username=commenter.get('login', f"user-{commenter['id']}"),
+        avatar_url=commenter.get('avatar_url', ''),
+        profile_url=commenter.get('html_url', ''),
+        account_type=commenter.get('type', 'User'),
+    )
+    body = (comment.get('body') or '').strip()
+    anti_abuse = get_scoring_config().get('anti_abuse', {})
+    min_chars = int(anti_abuse.get('min_discussion_chars', 40))
+
+    if identity.is_bot:
+        status = 'rejected'
+        suspicious = True
+        reason = 'Automated bot account.'
+    elif len(body) < min_chars:
+        status = 'pending'
+        suspicious = False
+        reason = 'Discussion reply below substantive threshold.'
+    elif (not existing or existing.verification_status != 'verified') and _check_daily_burst(
+        identity,
+        repo_full_name,
+        ['discussion', 'discussion_comment'],
+        int(anti_abuse.get('max_discussions_per_repo_per_day', 3)),
+    ):
+        status = 'under_review'
+        suspicious = True
+        reason = 'Daily discussion rate limit reached.'
+    else:
+        status = 'verified'
+        suspicious = False
+        reason = ''
+
+    language = (repo.language if repo else repo_payload.get('language')) or ''
+    topics = (repo.topics if repo else repo_payload.get('topics')) or []
+    disc_title = (discussion or {}).get('title') or f"Discussion #{(discussion or {}).get('number', '')}"
+    contribution, created = Contribution.objects.update_or_create(
+        external_key=ext_key,
+        defaults={
+            'identity': identity,
+            'repository': repo,
+            'webhook_event': webhook_event,
+            'repository_full_name': repo_full_name,
+            'repository_language': language,
+            'repository_topics': topics,
+            'contribution_type': 'discussion_comment',
+            'verification_status': status,
+            'source': source,
+            'title': f"Replied in {disc_title}"[:500],
+            'description': body[:4000],
+            'github_url': comment.get('html_url') or (discussion or {}).get('html_url', ''),
+            'github_number': (discussion or {}).get('number'),
+            'suspicious_flag': suspicious,
+            'suspicious_reason': reason,
+            'complexity_score': calculate_contribution_complexity(
+                contribution_type='discussion_comment',
+                body_length=len(body),
+            ),
+            'repository_significance': calculate_repository_significance(repo, repo_payload),
+            'metadata': {'discussion_id': (discussion or {}).get('id')},
+            'occurred_at': _parse_dt(comment.get('created_at')),
+            'verified_at': timezone.now() if status == 'verified' else None,
+        },
+    )
+
+    if status == 'verified':
+        if created or not existing or existing.verification_status != 'verified':
+            _create_verified_notification(contribution)
+        award_contribution_score(contribution)
+        dispatch_contribution_effects(contribution)
 
     return contribution
 
@@ -714,6 +1044,7 @@ def process_push_event(*, payload: dict, source: str = 'webhook') -> list[Contri
             merged_shas.add(s)
 
     created_records = []
+    push_ref = payload.get('ref', '')
     for commit in (payload.get('commits') or [])[:20]:
         sha = commit.get('id')
         if not sha or sha in merged_shas:
@@ -721,7 +1052,7 @@ def process_push_event(*, payload: dict, source: str = 'webhook') -> list[Contri
 
         ext_key = f"commit:{repo_id}:{sha}"
         msg = (commit.get('message') or '').splitlines()[0][:500]
-        rec, _ = Contribution.objects.get_or_create(
+        rec, created = Contribution.objects.get_or_create(
             external_key=ext_key,
             defaults={
                 'identity': identity,
@@ -737,11 +1068,29 @@ def process_push_event(*, payload: dict, source: str = 'webhook') -> list[Contri
                 'commit_sha': sha,
                 'complexity_score': 0.3,
                 'repository_significance': calculate_repository_significance(repo, repo_payload),
-                'metadata': {'ref': payload.get('ref', '')},
+                'metadata': {'ref': push_ref, 'pushed': bool(push_ref)},
                 'occurred_at': _parse_dt(commit.get('timestamp')),
                 'verified_at': timezone.now() if not identity.is_bot else None,
             },
         )
+        if not identity.is_bot:
+            if created:
+                notify_user_once(
+                    identity=identity,
+                    user=identity.user,
+                    kind='commit_registered',
+                    idempotency_key=f"commit_registered:{rec.id}",
+                    title='Your latest commit has been registered!',
+                    message=f"{rec.title} in {repo_full_name}",
+                    metadata={
+                        'contribution_id': str(rec.id),
+                        'repository': repo_full_name,
+                        'sha': sha[:7],
+                        'url': rec.github_url,
+                    },
+                )
+            award_contribution_score(rec)
+            dispatch_contribution_effects(rec)
         created_records.append(rec)
 
     return created_records

@@ -14,6 +14,7 @@ from apps.reputation.models import (
 from apps.reputation.services.badges import evaluate_and_award_badges
 from apps.reputation.services.cache import invalidate_leaderboard_cache
 from apps.reputation.services.levels import compute_level
+from apps.reputation.services.notifications import notify_user_once
 
 
 def get_scoring_config() -> dict:
@@ -185,10 +186,11 @@ def rebuild_developer_reputation(identity: GitHubIdentity) -> DeveloperReputatio
     identity.reputation = rep
 
     if rep.level > prev_level:
-        ReputationNotification.objects.create(
-            user=identity.user,
+        notify_user_once(
             identity=identity,
+            user=identity.user,
             kind='level_up',
+            idempotency_key=f"level_up:{identity.id}:{rep.level}",
             title=f"Level up: Level {rep.level} {rep.level_title}",
             message=f"You reached {rep.total_xp} XP and unlocked {rep.level_title}.",
             metadata={'level': rep.level, 'title': rep.level_title, 'total_xp': rep.total_xp},
@@ -211,6 +213,39 @@ def award_contribution_score(contribution: Contribution) -> ContributionScore | 
     base_points = int(base_map.get(contribution.contribution_type, 0))
     if base_points <= 0:
         return None
+
+    # Anti-abuse caps for high-frequency activity types (commits, repo creation, discussions)
+    anti_abuse = get_scoring_config().get('anti_abuse', {})
+    if contribution.contribution_type == 'commit':
+        min_msg = int(anti_abuse.get('min_meaningful_commit_msg_chars', 8))
+        msg_clean = (contribution.title or '').strip()
+        if len(msg_clean) < min_msg or msg_clean.lower() in ('update', 'fix', 'wip', 'test', 'initial commit', 'commit', 'changes'):
+            return None
+        max_commits_per_day = int(anti_abuse.get('max_commits_scored_per_day', 5))
+        day_start = (contribution.occurred_at or timezone.now()).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = day_start + timedelta(days=1)
+        scored_today = ContributionScore.objects.filter(
+            identity=contribution.identity,
+            contribution_type='commit',
+            transaction_type='award',
+            created_at__gte=day_start,
+            created_at__lt=day_end,
+        ).count()
+        if scored_today >= max_commits_per_day:
+            return None
+        # Also respect max_commit_points_per_day ceiling
+        max_pts = int(anti_abuse.get('max_commit_points_per_day', 10))
+        pts_today = sum(
+            ContributionScore.objects.filter(
+                identity=contribution.identity,
+                contribution_type='commit',
+                transaction_type='award',
+                created_at__gte=day_start,
+                created_at__lt=day_end,
+            ).values_list('final_points', flat=True)
+        )
+        if pts_today >= max_pts:
+            return None
 
     idempotency_key = f"award:{contribution.id}:{contribution.contribution_type}"
     existing = ContributionScore.objects.filter(idempotency_key=idempotency_key).first()
@@ -249,10 +284,11 @@ def award_contribution_score(contribution: Contribution) -> ContributionScore | 
     except IntegrityError:
         return ContributionScore.objects.filter(idempotency_key=idempotency_key).first()
 
-    ReputationNotification.objects.create(
-        user=contribution.identity.user,
+    notify_user_once(
         identity=contribution.identity,
+        user=contribution.identity.user,
         kind='points_awarded',
+        idempotency_key=f"points_awarded:{tx.id}",
         title=f"+{final_points} XP earned",
         message=f"Verified {contribution.get_contribution_type_display()} on {contribution.repository_full_name}.",
         metadata={
@@ -310,10 +346,11 @@ def reverse_contribution_score(
 
     if reversals:
         total_rev = sum(r.final_points for r in reversals)
-        ReputationNotification.objects.create(
-            user=contribution.identity.user,
+        notify_user_once(
             identity=contribution.identity,
+            user=contribution.identity.user,
             kind='score_reversed',
+            idempotency_key=f"score_reversed:{contribution.id}:{total_rev}",
             title=f"{total_rev} XP reversed",
             message=f"Contribution on {contribution.repository_full_name} was reversed: {reason}",
             metadata={'contribution_id': str(contribution.id), 'delta': total_rev},
